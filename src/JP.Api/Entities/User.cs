@@ -13,4 +13,5 @@ public class User : IdentityUser<Guid>
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<Item> Items { get; set; } = [];
+    public List<Shop> Shops { get; set; } = [];
 }

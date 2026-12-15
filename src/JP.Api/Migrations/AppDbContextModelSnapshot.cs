@@ -101,6 +101,9 @@ namespace JP.Api.Migrations
                     b.Property<Guid>("SellerId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("ShopId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Size")
                         .HasColumnType("text");
 
@@ -122,6 +125,8 @@ namespace JP.Api.Migrations
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("SellerId");
+
+                    b.HasIndex("ShopId");
 
                     b.HasIndex("Status", "CreatedAt");
 
@@ -249,6 +254,66 @@ namespace JP.Api.Migrations
                     b.HasIndex("ItemId", "Status");
 
                     b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("JP.Api.Entities.Shop", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BannerUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("City")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ContactPhone")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("LogoUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.ToTable("Shops");
                 });
 
             modelBuilder.Entity("JP.Api.Entities.StripeWebhookEvent", b =>
@@ -515,9 +580,17 @@ namespace JP.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("JP.Api.Entities.Shop", "Shop")
+                        .WithMany("Items")
+                        .HasForeignKey("ShopId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Category");
 
                     b.Navigation("Seller");
+
+                    b.Navigation("Shop");
                 });
 
             modelBuilder.Entity("JP.Api.Entities.ItemPhoto", b =>
@@ -575,6 +648,17 @@ namespace JP.Api.Migrations
                     b.Navigation("Item");
 
                     b.Navigation("Offer");
+                });
+
+            modelBuilder.Entity("JP.Api.Entities.Shop", b =>
+                {
+                    b.HasOne("JP.Api.Entities.User", "Owner")
+                        .WithMany("Shops")
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Owner");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
@@ -638,9 +722,16 @@ namespace JP.Api.Migrations
                     b.Navigation("Photos");
                 });
 
+            modelBuilder.Entity("JP.Api.Entities.Shop", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("JP.Api.Entities.User", b =>
                 {
                     b.Navigation("Items");
+
+                    b.Navigation("Shops");
                 });
 #pragma warning restore 612, 618
         }

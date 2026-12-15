@@ -32,7 +32,8 @@ public record CreateItemRequest(
     [StringLength(50)] string? Brand,
     [StringLength(20)] string? Size,
     ItemCondition Condition,
-      int CategoryId,
+    int CategoryId,
+    Guid ShopId,
     List<string>? PhotoUrls);
 
 public record UpdateItemRequest(

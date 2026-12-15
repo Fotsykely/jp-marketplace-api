@@ -17,8 +17,12 @@ public class Item
     public int CategoryId { get; set; }
     public Category Category { get; set; } = null!;
 
+    /// <summary>Always equal to <c>Shop.OwnerId</c>. Kept so ownership checks, offers and payments keep working unchanged.</summary>
     public Guid SellerId { get; set; }
     public User Seller { get; set; } = null!;
+
+    public Guid ShopId { get; set; }
+    public Shop Shop { get; set; } = null!;
 
     public List<ItemPhoto> Photos { get; set; } = [];
 

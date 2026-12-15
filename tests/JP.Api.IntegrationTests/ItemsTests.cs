@@ -10,9 +10,9 @@ namespace JP.Api.IntegrationTests;
 public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixture)
 {
     private static CreateItemRequest NewItem(
-        int categoryId, string title = "Robe fleurie", decimal price = 50m,
+        Guid shopId, int categoryId, string title = "Robe fleurie", decimal price = 50m,
         string? brand = "Zara", ItemCondition condition = ItemCondition.VeryGood) =>
-        new(title, "Une belle robe en très bon état.", price, brand, "M", condition, categoryId, null);
+        new(title, "Une belle robe en très bon état.", price, brand, "M", condition, categoryId, shopId, null);
 
     private static UpdateItemRequest NewUpdate(int categoryId, string title = "Robe modifiée", decimal price = 45m) =>
         new(title, "Description modifiée et suffisamment longue.", price, "H&M", "L", ItemCondition.Good, categoryId);
@@ -43,7 +43,7 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         var seller = await RegisterUserAsync("alice");
         var categoryId = await CreateCategoryAsync();
 
-        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, title: "  Robe fleurie  "), Json);
+        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(await EnsureShopAsync(seller), categoryId, title: "  Robe fleurie  "), Json);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.NotNull(response.Headers.Location);
@@ -59,7 +59,7 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
     {
         var categoryId = await CreateCategoryAsync();
 
-        var response = await CreateClient().PostAsJsonAsync("/api/items", NewItem(categoryId), Json);
+        var response = await CreateClient().PostAsJsonAsync("/api/items", NewItem(Guid.NewGuid(), categoryId), Json);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -69,7 +69,7 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
     {
         var seller = await RegisterUserAsync();
 
-        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId: 999_999), Json);
+        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(await EnsureShopAsync(seller), categoryId: 999_999), Json);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -83,7 +83,61 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         var seller = await RegisterUserAsync();
         var categoryId = await CreateCategoryAsync();
 
-        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, title, price), Json);
+        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(await EnsureShopAsync(seller), categoryId, title, price), Json);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_AttachesTheItemToTheShop_AndKeepsTheShopOwnerAsSeller()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var categoryId = await CreateCategoryAsync();
+        var shopId = await CreateShopAsync(seller);
+
+        var item = await CreateItemAsync(seller, categoryId, shopId: shopId);
+
+        var stored = await WithDbAsync(db => Task.FromResult(db.Items.Single(i => i.Id == item.Id)));
+        Assert.Equal(shopId, stored.ShopId);
+        Assert.Equal(seller.Id, stored.SellerId); // offers and payments still rely on SellerId
+    }
+
+    [Fact]
+    public async Task Create_InAnotherUsersShop_Returns403()
+    {
+        var owner = await RegisterUserAsync("alice");
+        var intruder = await RegisterUserAsync("mallory");
+        var categoryId = await CreateCategoryAsync();
+        var ownersShop = await CreateShopAsync(owner);
+
+        var response = await intruder.Client.PostAsJsonAsync("/api/items", NewItem(ownersShop, categoryId), Json);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(await WithDbAsync(db => Task.FromResult(db.Items.ToList())));
+    }
+
+    [Fact]
+    public async Task Create_InAPausedShop_Returns409()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var pausedShop = await CreateShopAsync(seller, status: ShopStatus.Paused);
+
+        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(pausedShop, categoryId), Json);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)] // a shop id that does not exist
+    [InlineData(true)]  // no shopId at all in the JSON: Guid.Empty
+    public async Task Create_WithUnknownShop_Returns400(bool omitShopId)
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var shopId = omitShopId ? Guid.Empty : Guid.NewGuid();
+
+        var response = await seller.Client.PostAsJsonAsync("/api/items", NewItem(shopId, categoryId), Json);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -136,9 +190,10 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
     {
         var seller = await RegisterUserAsync();
         var categoryId = await CreateCategoryAsync();
-        await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Robe d'été", brand: "Zara"), Json);
-        await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Baskets blanches", brand: "Nike"), Json);
-        await seller.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Pull en laine", brand: null), Json);
+        var shopId = await EnsureShopAsync(seller);
+        await seller.Client.PostAsJsonAsync("/api/items", NewItem(shopId, categoryId, "Robe d'été", brand: "Zara"), Json);
+        await seller.Client.PostAsJsonAsync("/api/items", NewItem(shopId, categoryId, "Baskets blanches", brand: "Nike"), Json);
+        await seller.Client.PostAsJsonAsync("/api/items", NewItem(shopId, categoryId, "Pull en laine", brand: null), Json);
 
         var byTitle = await SearchAsync("?q=ROBE");
         var byBrand = await SearchAsync("?q=nike");
@@ -170,10 +225,12 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         var alice = await RegisterUserAsync("alice");
         var bob = await RegisterUserAsync("bob");
         var categoryId = await CreateCategoryAsync();
-        await alice.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Cheap", 10m, condition: ItemCondition.Good), Json);
-        await alice.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Middle", 30m, condition: ItemCondition.NewWithTags), Json);
-        await alice.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Pricey", 90m, condition: ItemCondition.NewWithTags), Json);
-        await bob.Client.PostAsJsonAsync("/api/items", NewItem(categoryId, "Bobs", 30m, condition: ItemCondition.NewWithTags), Json);
+        var aliceShop = await EnsureShopAsync(alice);
+        var bobShop = await EnsureShopAsync(bob);
+        await alice.Client.PostAsJsonAsync("/api/items", NewItem(aliceShop, categoryId, "Cheap", 10m, condition: ItemCondition.Good), Json);
+        await alice.Client.PostAsJsonAsync("/api/items", NewItem(aliceShop, categoryId, "Middle", 30m, condition: ItemCondition.NewWithTags), Json);
+        await alice.Client.PostAsJsonAsync("/api/items", NewItem(aliceShop, categoryId, "Pricey", 90m, condition: ItemCondition.NewWithTags), Json);
+        await bob.Client.PostAsJsonAsync("/api/items", NewItem(bobShop, categoryId, "Bobs", 30m, condition: ItemCondition.NewWithTags), Json);
 
         var priceRange = await SearchAsync("?minPrice=20&maxPrice=50");
         var condition = await SearchAsync("?condition=Good");

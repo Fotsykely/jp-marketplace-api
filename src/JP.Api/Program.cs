@@ -35,6 +35,9 @@ builder.Services.Configure<ReservationExpiryOptions>(builder.Configuration.GetSe
 builder.Services.AddScoped<IReservationService, ReservationService>();
 builder.Services.AddHostedService<ReservationExpiryWorker>();
 
+// How many shops a user may own (see the "Shops" section of appsettings)
+builder.Services.Configure<ShopOptions>(builder.Configuration.GetSection(ShopOptions.SectionName));
+
 // Stripe: keys come from user-secrets (Stripe:SecretKey, Stripe:WebhookSecret)
 builder.Services.Configure<StripeOptions>(builder.Configuration.GetSection(StripeOptions.SectionName));
 Stripe.StripeConfiguration.ApiKey = builder.Configuration[$"{StripeOptions.SectionName}:SecretKey"];

@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace JP.Api.IntegrationTests.Infrastructure;
@@ -69,13 +70,47 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
             return category.Id;
         });
 
-    /// <summary>Creates a listing through the API as the given seller.</summary>
+    /// <summary>
+    /// Inserts a shop straight in the database: an arrange step that skips the API rules
+    /// (limit per user, slug rules), like <see cref="CreateCategoryAsync"/>.
+    /// </summary>
+    protected Task<Guid> CreateShopAsync(
+        TestUser owner, string? slug = null, ShopStatus status = ShopStatus.Active, string? name = null) =>
+        WithDbAsync(async db =>
+        {
+            var shop = new Shop
+            {
+                OwnerId = owner.Id,
+                Name = name ?? $"Boutique de {owner.UserName}",
+                Slug = slug ?? $"shop-{Guid.NewGuid():N}",
+                Status = status
+            };
+            db.Shops.Add(shop);
+            await db.SaveChangesAsync();
+            return shop.Id;
+        });
+
+    /// <summary>
+    /// The user's first active shop, created on the fly when they have none, so that tests about
+    /// something else (offers, payments...) can simply publish items.
+    /// </summary>
+    protected async Task<Guid> EnsureShopAsync(TestUser owner)
+    {
+        var existing = await WithDbAsync(db => db.Shops
+            .Where(s => s.OwnerId == owner.Id && s.Status == ShopStatus.Active)
+            .OrderBy(s => s.CreatedAt)
+            .Select(s => (Guid?)s.Id)
+            .FirstOrDefaultAsync());
+        return existing ?? await CreateShopAsync(owner);
+    }
+
+    /// <summary>Creates a listing through the API as the given seller (from their first shop unless told otherwise).</summary>
     protected async Task<ItemDetailDto> CreateItemAsync(
-        TestUser seller, int categoryId, decimal price = 50m, string title = "Robe fleurie")
+        TestUser seller, int categoryId, decimal price = 50m, string title = "Robe fleurie", Guid? shopId = null)
     {
         var response = await seller.Client.PostAsJsonAsync("/api/items",
             new CreateItemRequest(title, "Une belle robe en très bon état.", price, "Zara", "M",
-                ItemCondition.VeryGood, categoryId, null), Json);
+                ItemCondition.VeryGood, categoryId, shopId ?? await EnsureShopAsync(seller), null), Json);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<ItemDetailDto>(Json))!;
     }
@@ -99,9 +134,10 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
 
     /// <summary>Full arrangement: a listing with an accepted offer, so the item is Reserved.</summary>
     protected async Task<(ItemDetailDto Item, OfferDto Offer)> CreateReservedItemAsync(
-        TestUser seller, TestUser buyer, int categoryId, decimal price = 50m, decimal offerAmount = 40m)
+        TestUser seller, TestUser buyer, int categoryId, decimal price = 50m, decimal offerAmount = 40m,
+        Guid? shopId = null)
     {
-        var item = await CreateItemAsync(seller, categoryId, price);
+        var item = await CreateItemAsync(seller, categoryId, price, shopId: shopId);
         var offer = await MakeOfferAsync(buyer, item.Id, offerAmount);
         var accepted = await AcceptOfferAsync(seller, offer.Id);
         return (item, accepted);

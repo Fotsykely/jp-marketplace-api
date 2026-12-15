@@ -83,6 +83,16 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         if (!await db.Categories.AnyAsync(c => c.Id == req.CategoryId))
             return InvalidField(nameof(req.CategoryId), "Catégorie inconnue");
 
+        var shop = await db.Shops.AsNoTracking()
+            .Where(s => s.Id == req.ShopId)
+            .Select(s => new { s.OwnerId, s.Status })
+            .FirstOrDefaultAsync();
+        if (shop is null) return InvalidField(nameof(req.ShopId), "Boutique inconnue");
+        // Authenticated is not enough: you can only publish from your own shop
+        if (shop.OwnerId != sellerId) return Forbid();
+        if (shop.Status != ShopStatus.Active)
+            return Conflict(new ProblemDetails { Title = "Cette boutique est en pause : reprenez-la pour y publier un article." });
+
         var item = new Item
         {
             Title = req.Title.Trim(),
@@ -92,7 +102,8 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
             Size = req.Size,
             Condition = req.Condition,
             CategoryId = req.CategoryId,
-            SellerId = sellerId,
+            ShopId = req.ShopId,
+            SellerId = shop.OwnerId, // always the shop's owner, so the existing ownership checks keep working
             Photos = (req.PhotoUrls ?? [])
                 .Select((url, idx) => new ItemPhoto { Url = url, Position = idx })
                 .ToList()

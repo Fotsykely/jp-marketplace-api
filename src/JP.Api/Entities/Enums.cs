@@ -18,6 +18,13 @@ public enum ItemStatus
     Sold       // Sold
 }
 
+/// <summary>Visibility of a shop.</summary>
+public enum ShopStatus
+{
+    Active, // Storefront and items are visible
+    Paused  // Storefront hidden, items out of the catalogue; sales already in progress carry on
+}
+
 /// <summary>Lifecycle of a price offer. Pending is the only state that can still change.</summary>
 public enum OfferStatus
 {

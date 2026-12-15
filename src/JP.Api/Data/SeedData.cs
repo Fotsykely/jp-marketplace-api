@@ -27,26 +27,31 @@ public static class SeedData
         await userManager.CreateAsync(alice, DemoPassword);
         await userManager.CreateAsync(bob, DemoPassword);
 
+        // Each demo user sells from one shop named after their user name (like the data migration does)
+        var aliceShop = new Shop { OwnerId = alice.Id, Name = "alice", Slug = "alice", City = alice.City };
+        var bobShop = new Shop { OwnerId = bob.Id, Name = "bob", Slug = "bob", City = bob.City };
+        db.Shops.AddRange(aliceShop, bobShop);
+
         db.Items.AddRange(
             new Item
             {
                 Title = "Robe d'été fleurie", Description = "Portée deux fois, comme neuve.",
                 Price = 45000, Brand = "Zara", Size = "M", Condition = ItemCondition.VeryGood,
-                Category = robes, Seller = alice,
+                Category = robes, Seller = alice, Shop = aliceShop,
                 Photos = [new ItemPhoto { Url = "https://picsum.photos/seed/robe/600/800", Position = 0 }]
             },
             new Item
             {
                 Title = "Veste en jean", Description = "Coupe classique, légère usure aux manches.",
                 Price = 60000, Brand = "Levi's", Size = "L", Condition = ItemCondition.Good,
-                Category = vestes, Seller = bob,
+                Category = vestes, Seller = bob, Shop = bobShop,
                 Photos = [new ItemPhoto { Url = "https://picsum.photos/seed/veste/600/800", Position = 0 }]
             },
             new Item
             {
                 Title = "Air Max 90", Description = "Neuves dans la boîte, mauvaise taille.",
                 Price = 250000, Brand = "Nike", Size = "43", Condition = ItemCondition.NewWithTags,
-                Category = baskets, Seller = bob
+                Category = baskets, Seller = bob, Shop = bobShop
             });
 
         await db.SaveChangesAsync();

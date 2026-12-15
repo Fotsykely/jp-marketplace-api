@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using JP.Api.Entities;
+using JP.Api.Services;
 
 namespace JP.Api.Data;
 
@@ -11,6 +12,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     : IdentityDbContext<User, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Category> Categories => Set<Category>();
+    public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<Item> Items => Set<Item>();
     public DbSet<ItemPhoto> ItemPhotos => Set<ItemPhoto>();
     public DbSet<Favorite> Favorites => Set<Favorite>();
@@ -41,6 +43,26 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
              .OnDelete(DeleteBehavior.Restrict);
         });
 
+        b.Entity<Shop>(e =>
+        {
+            e.Property(s => s.Name).HasMaxLength(60);
+            e.Property(s => s.Slug).HasMaxLength(ShopSlug.MaxLength);
+            e.Property(s => s.Description).HasMaxLength(1000);
+            e.Property(s => s.LogoUrl).HasMaxLength(500);
+            e.Property(s => s.BannerUrl).HasMaxLength(500);
+            e.Property(s => s.City).HasMaxLength(100);
+            e.Property(s => s.ContactPhone).HasMaxLength(30);
+            e.Property(s => s.Status).HasConversion<string>().HasMaxLength(20);
+
+            // The database, not the code, is what really guarantees a slug is used once
+            e.HasIndex(s => s.Slug).IsUnique();
+            // Not unique: a user may own several shops. Used to count them.
+            e.HasIndex(s => s.OwnerId);
+
+            e.HasOne(s => s.Owner).WithMany(u => u.Shops)
+             .HasForeignKey(s => s.OwnerId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         b.Entity<Item>(e =>
         {
             e.Property(i => i.Title).HasMaxLength(100);
@@ -53,6 +75,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
             e.HasOne(i => i.Seller).WithMany(u => u.Items)
              .HasForeignKey(i => i.SellerId).OnDelete(DeleteBehavior.Cascade);
+            // Restrict: a shop cannot disappear under its items (ShopsController deletes them explicitly)
+            e.HasOne(i => i.Shop).WithMany(s => s.Items)
+             .HasForeignKey(i => i.ShopId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(i => i.Category).WithMany()
              .HasForeignKey(i => i.CategoryId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(i => i.Photos).WithOne(p => p.Item)
