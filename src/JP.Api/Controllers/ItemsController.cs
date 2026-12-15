@@ -206,11 +206,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         // The file name and Content-Type come from the client, so we don't trust them:
         // the real format is read from the first bytes of the file.
         await using var stream = file.OpenReadStream();
-        var header = new byte[12];
-        await stream.ReadExactlyAsync(header, 0, (int)Math.Min(header.Length, file.Length), ct);
-        stream.Position = 0;
-
-        var extension = DetectImageExtension(header);
+        var extension = await ImageFormat.DetectAsync(stream, file.Length, ct);
         if (extension is null)
             return InvalidField(nameof(file), "Format non supporté (JPEG, PNG ou WebP uniquement)");
 
@@ -301,13 +297,4 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
             .ExecuteDeleteAsync(ct);
         return NoContent();
     }
-
-    // Recognises JPEG / PNG / WebP from their "magic bytes"; null for anything else
-    private static string? DetectImageExtension(byte[] h) => h switch
-    {
-        [0xFF, 0xD8, 0xFF, ..] => ".jpg",
-        [0x89, 0x50, 0x4E, 0x47, ..] => ".png",
-        [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'E', (byte)'B', (byte)'P'] => ".webp",
-        _ => null
-    };
 }
