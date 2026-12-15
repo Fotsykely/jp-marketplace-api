@@ -54,6 +54,13 @@ public interface IShopService
 
     /// <summary>Removes the logo or banner. Harmless when there is none.</summary>
     Task<ShopError?> RemoveImageAsync(Guid shopId, Guid ownerId, ShopImageKind kind, CancellationToken ct);
+
+    /// <summary>
+    /// Every item of the shop, whatever its status and whatever the shop's status, newest first.
+    /// Owner only: the public catalogue shows available items of active shops, nothing more.
+    /// </summary>
+    Task<ShopOutcome<PagedResult<ItemSummaryDto>>> ListItemsAsync(
+        Guid shopId, Guid ownerId, PageQuery query, CancellationToken ct);
 }
 
 public class ShopService(AppDbContext db, IOptions<ShopOptions> options, IPhotoStorage photos) : IShopService
@@ -309,6 +316,25 @@ public class ShopService(AppDbContext db, IOptions<ShopOptions> options, IPhotoS
         await db.SaveChangesAsync(ct);
         await photos.DeleteAsync(previousUrl, ct);
         return null;
+    }
+
+    public async Task<ShopOutcome<PagedResult<ItemSummaryDto>>> ListItemsAsync(
+        Guid shopId, Guid ownerId, PageQuery query, CancellationToken ct)
+    {
+        var notAllowed = await CheckOwnerAsync(shopId, ownerId, ct);
+        if (notAllowed is not null) return notAllowed.Value;
+
+        var items = db.Items.AsNoTracking().Where(i => i.ShopId == shopId);
+
+        var total = await items.CountAsync(ct);
+        var page = await items
+            .OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id) // a stable order, or pages could overlap
+            .Skip((query.Page - 1) * query.PageSize)
+            .Take(query.PageSize)
+            .Select(ItemProjections.Summary)
+            .ToListAsync(ct);
+
+        return new PagedResult<ItemSummaryDto>(page, query.Page, query.PageSize, total);
     }
 
     private static string? GetImageUrl(Shop shop, ShopImageKind kind) =>

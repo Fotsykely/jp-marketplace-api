@@ -80,6 +80,18 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
         return error is null ? NoContent() : ToError(error.Value);
     }
 
+    // GET /api/shops/{id}/items?page=1&pageSize=20   (owner only; every status, even when the shop is paused)
+    [Authorize]
+    [HttpGet("{id:guid}/items")]
+    public async Task<ActionResult<PagedResult<ItemSummaryDto>>> GetItems(
+        Guid id, [FromQuery] PageQuery query, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        var result = await shops.ListItemsAsync(id, userId, query, ct);
+        return result.Error is null ? result.Value! : ToError(result.Error.Value);
+    }
+
     // POST /api/shops/{id}/logo   (multipart/form-data, field name: "file"; JPEG/PNG/WebP, 2 MB)
     [Authorize]
     [HttpPost("{id:guid}/logo")]

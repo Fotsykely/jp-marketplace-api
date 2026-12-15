@@ -48,10 +48,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         var page = await items
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
-            .Select(i => new ItemSummaryDto(
-                i.Id, i.Title, i.Price, i.Brand, i.Size, i.Condition, i.Status,
-                i.Photos.OrderBy(p => p.Position).Select(p => p.Url).FirstOrDefault(),
-                i.Seller.UserName!, new ShopRefDto(i.Shop.Slug, i.Shop.Name, i.Shop.LogoUrl), i.CreatedAt))
+            .Select(ItemProjections.Summary)
             .ToListAsync();
 
         return new PagedResult<ItemSummaryDto>(page, query.Page, query.PageSize, total);

@@ -104,6 +104,7 @@ In the Development environment the app applies the EF Core migrations and insert
 | `GET` | `/api/shops/slug-available?slug=` | `{ available, reason, suggestion }` while typing. `reason`: `Invalid`, `Reserved` or `Taken`; `suggestion`: first free alternative (`mialy-2`) |
 | `GET` | `/api/users/me/shops` | 🔒 My shops (every status) with `limit` and `used` |
 | `POST` | `/api/shops` | 🔒 Create a shop. `201`; `409` limit reached or slug taken; `400` slug malformed or reserved |
+| `GET` | `/api/shops/{id}/items?page=` | 🔒 Owner: every item of the shop, any status (reserved and sold included), even when the shop is paused |
 | `PUT` | `/api/shops/{id}` | 🔒 Owner: name, slug, description, city, phone. `409` if the slug is taken |
 | `POST` | `/api/shops/{id}/pause` · `/resume` | 🔒 Owner: hide / show the shop and its items (`204`, idempotent) |
 | `DELETE` | `/api/shops/{id}` | 🔒 Owner: delete the shop and its available items. `409` while an item is reserved or has had a payment |

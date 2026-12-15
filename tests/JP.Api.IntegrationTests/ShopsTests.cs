@@ -853,6 +853,91 @@ public class ShopsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         Assert.Equal(HttpStatusCode.NotFound, (await owner.Client.DeleteAsync($"/api/shops/{Guid.NewGuid()}")).StatusCode);
     }
 
+    // ---------- The owner's view of the shop's items ----------
+
+    private async Task<PagedResult<ItemSummaryDto>> GetShopItemsAsync(TestUser user, Guid shopId, string query = "")
+    {
+        var response = await user.Client.GetAsync($"/api/shops/{shopId}/items{query}");
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<PagedResult<ItemSummaryDto>>(Json))!;
+    }
+
+    [Fact]
+    public async Task ListItems_AsOwner_ReturnsEveryStatus_NewestFirst_OfThisShopOnly()
+    {
+        var owner = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var shop = await CreateShopAsync(owner);
+        var otherShop = await CreateShopAsync(owner);
+        var available = await CreateItemAsync(owner, categoryId, title: "Disponible", shopId: shop);
+        var reserved = await CreateItemAsync(owner, categoryId, title: "Réservé", shopId: shop);
+        var sold = await CreateItemAsync(owner, categoryId, title: "Vendu", shopId: shop);
+        await CreateItemAsync(owner, categoryId, title: "Autre boutique", shopId: otherShop);
+        await SetItemStatusAsync(reserved.Id, ItemStatus.Reserved);
+        await SetItemStatusAsync(sold.Id, ItemStatus.Sold);
+
+        var result = await GetShopItemsAsync(owner, shop);
+
+        Assert.Equal(3, result.TotalCount);
+        Assert.Equal(["Vendu", "Réservé", "Disponible"], result.Items.Select(i => i.Title)); // newest first
+        Assert.Equal(
+            [ItemStatus.Sold, ItemStatus.Reserved, ItemStatus.Available], result.Items.Select(i => i.Status));
+        Assert.All(result.Items, i => Assert.NotNull(i.Shop));
+    }
+
+    [Fact]
+    public async Task ListItems_OfAPausedShop_StillWorksForTheOwner_WhileTheCatalogueHidesThem()
+    {
+        var owner = await RegisterUserAsync();
+        var shop = await CreateShopViaApiAsync(owner);
+        await CreateItemAsync(owner, await CreateCategoryAsync(), shopId: shop.Id);
+        await owner.Client.PostAsync($"/api/shops/{shop.Id}/pause", null);
+
+        Assert.Empty((await SearchItemsAsync()).Items);
+        Assert.Single((await GetShopItemsAsync(owner, shop.Id)).Items);
+    }
+
+    [Fact]
+    public async Task ListItems_IsPaginated()
+    {
+        var owner = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var shop = await CreateShopAsync(owner);
+        foreach (var title in new[] { "Premier", "Deuxième", "Troisième" })
+            await CreateItemAsync(owner, categoryId, title: title, shopId: shop);
+
+        var first = await GetShopItemsAsync(owner, shop, "?page=1&pageSize=2");
+        var second = await GetShopItemsAsync(owner, shop, "?page=2&pageSize=2");
+
+        Assert.Equal(3, first.TotalCount);
+        Assert.Equal(["Troisième", "Deuxième"], first.Items.Select(i => i.Title));
+        Assert.Equal(["Premier"], second.Items.Select(i => i.Title));
+    }
+
+    [Fact]
+    public async Task ListItems_ByAnotherUser_Returns403()
+    {
+        var owner = await RegisterUserAsync("alice");
+        var intruder = await RegisterUserAsync("mallory");
+        var shop = await CreateShopAsync(owner);
+        await CreateItemAsync(owner, await CreateCategoryAsync(), shopId: shop);
+
+        var response = await intruder.Client.GetAsync($"/api/shops/{shop}/items");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ListItems_WithoutToken_Returns401_AndUnknownShopReturns404()
+    {
+        var owner = await RegisterUserAsync();
+
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await CreateClient().GetAsync($"/api/shops/{Guid.NewGuid()}/items")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await owner.Client.GetAsync($"/api/shops/{Guid.NewGuid()}/items")).StatusCode);
+    }
+
     // ---------- Logo and banner ----------
 
     [Theory]
