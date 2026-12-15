@@ -1,6 +1,4 @@
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.IntegrationTests.Infrastructure;
@@ -41,40 +39,15 @@ public class PaymentTests(IntegrationFixture fixture) : IntegrationTestBase(fixt
         return (item, paymentId);
     }
 
-    private static string EventJson(string eventId, string type, string sessionId, string paymentStatus) => $$"""
-        {
-          "id": "{{eventId}}",
-          "object": "event",
-          "type": "{{type}}",
-          "created": {{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}},
-          "data": {
-            "object": {
-              "id": "{{sessionId}}",
-              "object": "checkout.session",
-              "payment_status": "{{paymentStatus}}",
-              "payment_intent": "{{PaymentIntentId}}"
-            }
-          }
-        }
-        """;
+    // The signing and payload building live in StripeTestEvents, shared with the shop tests
+    private static string EventJson(string eventId, string type, string sessionId, string paymentStatus) =>
+        StripeTestEvents.EventJson(eventId, type, sessionId, paymentStatus, PaymentIntentId);
 
-    /// <summary>Stripe's scheme: header "t=timestamp,v1=HMAC-SHA256(secret, "timestamp.payload")".</summary>
-    private static string Sign(string payload, string secret = JpWebApplicationFactory.StripeWebhookSecret)
-    {
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{timestamp}.{payload}"));
-        return $"t={timestamp},v1={Convert.ToHexStringLower(hash)}";
-    }
+    private static string Sign(string payload, string secret = JpWebApplicationFactory.StripeWebhookSecret) =>
+        StripeTestEvents.Sign(payload, secret);
 
-    private Task<HttpResponseMessage> PostWebhookAsync(string payload, string? signature)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/stripe/webhook")
-        {
-            Content = new StringContent(payload, Encoding.UTF8, "application/json")
-        };
-        if (signature is not null) request.Headers.Add("Stripe-Signature", signature);
-        return CreateClient().SendAsync(request);
-    }
+    private Task<HttpResponseMessage> PostWebhookAsync(string payload, string? signature) =>
+        StripeTestEvents.PostWebhookAsync(CreateClient(), payload, signature);
 
     private Task<Payment> GetPaymentAsync(Guid paymentId) =>
         WithDbAsync(db => db.Payments.AsNoTracking().SingleAsync(p => p.Id == paymentId));

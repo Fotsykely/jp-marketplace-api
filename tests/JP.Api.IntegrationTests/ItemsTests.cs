@@ -14,8 +14,9 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         string? brand = "Zara", ItemCondition condition = ItemCondition.VeryGood) =>
         new(title, "Une belle robe en très bon état.", price, brand, "M", condition, categoryId, shopId, null);
 
-    private static UpdateItemRequest NewUpdate(int categoryId, string title = "Robe modifiée", decimal price = 45m) =>
-        new(title, "Description modifiée et suffisamment longue.", price, "H&M", "L", ItemCondition.Good, categoryId);
+    private static UpdateItemRequest NewUpdate(
+        int categoryId, string title = "Robe modifiée", decimal price = 45m, Guid? shopId = null) =>
+        new(title, "Description modifiée et suffisamment longue.", price, "H&M", "L", ItemCondition.Good, categoryId, shopId);
 
     private async Task<PagedResult<ItemSummaryDto>> SearchAsync(string queryString = "")
     {
@@ -368,6 +369,215 @@ public class ItemsTests(IntegrationFixture fixture) : IntegrationTestBase(fixtur
         var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(999_999), Json);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    // ---------- Move an item to another shop ----------
+
+    [Fact]
+    public async Task Update_WithAnotherShopOfTheSameOwner_MovesTheItem()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var from = await CreateShopAsync(seller);
+        var to = await CreateShopAsync(seller);
+        var item = await CreateItemAsync(seller, categoryId, shopId: from);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: to), Json);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var stored = await WithDbAsync(db => Task.FromResult(db.Items.Single(i => i.Id == item.Id)));
+        Assert.Equal(to, stored.ShopId);
+        Assert.Equal(seller.Id, stored.SellerId); // same owner, so the seller never changes
+    }
+
+    [Fact]
+    public async Task Update_WithoutShopId_LeavesTheItemInItsShop()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var shopId = await CreateShopAsync(seller);
+        var item = await CreateItemAsync(seller, categoryId, shopId: shopId);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId), Json);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(shopId, await WithDbAsync(db => Task.FromResult(db.Items.Single().ShopId)));
+    }
+
+    [Fact]
+    public async Task Update_WithAShopOfSomeoneElse_Returns403_AndTheItemStaysPut()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var other = await RegisterUserAsync("bob");
+        var categoryId = await CreateCategoryAsync();
+        var myShop = await CreateShopAsync(seller);
+        var othersShop = await CreateShopAsync(other);
+        var item = await CreateItemAsync(seller, categoryId, shopId: myShop);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: othersShop), Json);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var stored = await WithDbAsync(db => Task.FromResult(db.Items.Single()));
+        Assert.Equal(myShop, stored.ShopId);
+        Assert.Equal("Robe fleurie", stored.Title); // nothing else changed either
+    }
+
+    [Theory]
+    [InlineData(ItemStatus.Reserved)]
+    [InlineData(ItemStatus.Sold)]
+    public async Task Update_MovingAReservedOrSoldItem_Returns409_AndTheItemStaysPut(ItemStatus status)
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var from = await CreateShopAsync(seller);
+        var to = await CreateShopAsync(seller);
+        var item = await CreateItemAsync(seller, categoryId, shopId: from);
+        await SetItemStatusAsync(item.Id, status);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: to), Json);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(from, await WithDbAsync(db => Task.FromResult(db.Items.Single().ShopId)));
+    }
+
+    [Fact]
+    public async Task Update_MovingToAPausedShop_Returns409()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var from = await CreateShopAsync(seller);
+        var paused = await CreateShopAsync(seller, status: ShopStatus.Paused);
+        var item = await CreateItemAsync(seller, categoryId, shopId: from);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: paused), Json);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Update_MovingToAnUnknownShop_Returns400()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var item = await CreateItemAsync(seller, categoryId);
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: Guid.NewGuid()), Json);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Update_AnItemOfAPausedShop_StaysEditableWhenItDoesNotMove()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var shopId = await CreateShopAsync(seller);
+        var item = await CreateItemAsync(seller, categoryId, shopId: shopId);
+        await WithDbAsync(async db =>
+        {
+            db.Shops.Single(s => s.Id == shopId).Status = ShopStatus.Paused;
+            await db.SaveChangesAsync();
+        });
+
+        var response = await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: shopId), Json);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    // ---------- The shop shown with an item ----------
+
+    [Fact]
+    public async Task ItemDetail_ShowsTheShop_NextToTheSeller()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var shopId = await CreateShopAsync(seller, slug: "chez-alice", name: "Chez Alice");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), shopId: shopId);
+
+        var detail = (await CreateClient().GetFromJsonAsync<ItemDetailDto>($"/api/items/{item.Id}", Json))!;
+
+        Assert.Equal("chez-alice", detail.Shop.Slug);
+        Assert.Equal("Chez Alice", detail.Shop.Name);
+        Assert.Null(detail.Shop.LogoUrl);
+        Assert.Equal(seller.Id, detail.Seller.Id);
+    }
+
+    [Fact]
+    public async Task ItemList_AndFavourites_ShowTheShopOfEachItem()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var fan = await RegisterUserAsync("bob");
+        var shopId = await CreateShopAsync(seller, slug: "chez-alice", name: "Chez Alice");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), shopId: shopId);
+        await fan.Client.PostAsync($"/api/items/{item.Id}/favorite", null);
+
+        var catalogue = await SearchAsync();
+        var favourites = (await fan.Client.GetFromJsonAsync<PagedResult<ItemSummaryDto>>("/api/users/me/favorites", Json))!;
+
+        Assert.Equal("chez-alice", Assert.Single(catalogue.Items).Shop.Slug);
+        Assert.Equal("Chez Alice", Assert.Single(favourites.Items).Shop.Name);
+    }
+
+    [Fact]
+    public async Task ItemDetail_AfterAMove_ShowsTheNewShop()
+    {
+        var seller = await RegisterUserAsync();
+        var categoryId = await CreateCategoryAsync();
+        var from = await CreateShopAsync(seller, slug: "ancienne");
+        var to = await CreateShopAsync(seller, slug: "nouvelle");
+        var item = await CreateItemAsync(seller, categoryId, shopId: from);
+
+        await seller.Client.PutAsJsonAsync($"/api/items/{item.Id}", NewUpdate(categoryId, shopId: to), Json);
+
+        var detail = (await CreateClient().GetFromJsonAsync<ItemDetailDto>($"/api/items/{item.Id}", Json))!;
+        Assert.Equal("nouvelle", detail.Shop.Slug);
+    }
+
+    // ---------- Seller profile ----------
+
+    [Fact]
+    public async Task SellerProfile_ListsTheActiveShopsOnly_AndCountsOnlyItemsReallyOnSale()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var categoryId = await CreateCategoryAsync();
+        var active = await CreateShopAsync(seller, slug: "boutique-active", name: "Boutique active");
+        var paused = await CreateShopAsync(seller, slug: "boutique-pause");
+        await CreateItemAsync(seller, categoryId, shopId: active);
+        await CreateItemAsync(seller, categoryId, shopId: paused);
+        // Pause the second shop afterwards (the API refuses to publish into a paused shop)
+        await WithDbAsync(async db =>
+        {
+            db.Shops.Single(x => x.Id == paused).Status = ShopStatus.Paused;
+            await db.SaveChangesAsync();
+        });
+
+        var response = await CreateClient().GetAsync($"/api/users/{seller.Id}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var profile = (await response.Content.ReadFromJsonAsync<SellerProfileDto>(Json))!;
+        Assert.Equal("alice", profile.UserName);
+        var shop = Assert.Single(profile.Shops);
+        Assert.Equal("boutique-active", shop.Slug);
+        Assert.Equal("Boutique active", shop.Name);
+        Assert.Equal(1, profile.AvailableItemsCount);
+    }
+
+    [Fact]
+    public async Task SellerProfile_OfSomeoneWithoutShop_HasAnEmptyShopList()
+    {
+        var buyer = await RegisterUserAsync("bob");
+
+        var profile = (await CreateClient().GetFromJsonAsync<SellerProfileDto>($"/api/users/{buyer.Id}", Json))!;
+
+        Assert.Empty(profile.Shops);
+        Assert.Equal(0, profile.AvailableItemsCount);
+    }
+
+    [Fact]
+    public async Task SellerProfile_OfUnknownUser_Returns404()
+    {
+        var response = await CreateClient().GetAsync($"/api/users/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     // ---------- Delete ----------

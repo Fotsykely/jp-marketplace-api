@@ -20,6 +20,9 @@ public class IntegrationFixture : IAsyncLifetime
 
     public JpWebApplicationFactory Factory { get; private set; } = null!;
 
+    /// <summary>Connection string of the container's main database.</summary>
+    public string ConnectionString => _postgres.GetConnectionString();
+
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
