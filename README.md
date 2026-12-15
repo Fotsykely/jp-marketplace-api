@@ -67,7 +67,7 @@ The currency is the `Stripe:Currency` setting in `appsettings.json` (`eur` by de
 dotnet run --project src/JP.Api --launch-profile http
 ```
 
-In the Development environment the app applies the EF Core migrations and inserts demo data (categories, two users, three items) on startup.
+In the Development environment the app applies the EF Core migrations and inserts demo data (categories, two users with one shop each, three items) on startup.
 
 - Interactive API docs: <http://localhost:5088/scalar>
 - OpenAPI spec: <http://localhost:5088/openapi/v1.json>
@@ -79,12 +79,12 @@ In the Development environment the app applies the EF Core migrations and insert
 | `POST` | `/api/auth/register` | Create an account, returns a JWT |
 | `POST` | `/api/auth/login` | Log in with user name or email, returns a JWT |
 | `GET` | `/api/auth/me` | 🔒 Current account |
-| `GET` | `/api/users/{id}` | Public seller profile (no email) |
+| `GET` | `/api/users/{id}` | Public seller profile (no email) with the list of their active shops |
 | `GET` | `/api/categories` | List categories (two-level hierarchy) |
 | `GET` | `/api/items` | Search the catalogue (filters, sorting, pagination) |
 | `GET` | `/api/items/{id}` | Item details |
-| `POST` | `/api/items` | 🔒 Create a listing (seller = logged-in user) |
-| `PUT` | `/api/items/{id}` | 🔒 Update a listing (owner only, rejected if already sold) |
+| `POST` | `/api/items` | 🔒 Create a listing from one of your shops (`shopId` required; `403` if the shop is not yours, `409` if it is paused) |
+| `PUT` | `/api/items/{id}` | 🔒 Update a listing (owner only, rejected if reserved or sold). `shopId` moves it to another of your active shops |
 | `DELETE` | `/api/items/{id}` | 🔒 Delete a listing (owner only) |
 | `POST` | `/api/items/{id}/photos` | 🔒 Upload a photo (multipart, field `file`; JPEG/PNG/WebP, 5 MB, 8 max; owner only) |
 | `GET` | `/api/items/{id}/photos` | List an item's photos |
@@ -99,9 +99,30 @@ In the Development environment the app applies the EF Core migrations and insert
 | `POST` | `/api/offers/{id}/decline` | 🔒 Decline an offer (seller only) |
 | `POST` | `/api/items/{id}/cancel-reservation` | 🔒 `Reserved → Available`; the accepted offer becomes `Cancelled` (seller only) |
 | `POST` | `/api/items/{id}/checkout` | 🔒 Create (or reuse) a Stripe Checkout Session for a reserved item (buyer of the accepted offer only). Returns `{ "url": "..." }` to redirect the buyer to |
+| `GET` | `/api/shops?page=` | Active shops (slug, name, last update), for the sitemap |
+| `GET` | `/api/shops/{slug}` | Public storefront. `404` when unknown **or paused** |
+| `GET` | `/api/shops/slug-available?slug=` | `{ available, reason, suggestion }` while typing. `reason`: `Invalid`, `Reserved` or `Taken`; `suggestion`: first free alternative (`mialy-2`) |
+| `GET` | `/api/users/me/shops` | 🔒 My shops (every status) with `limit` and `used` |
+| `POST` | `/api/shops` | 🔒 Create a shop. `201`; `409` limit reached or slug taken; `400` slug malformed or reserved |
+| `PUT` | `/api/shops/{id}` | 🔒 Owner: name, slug, description, city, phone. `409` if the slug is taken |
+| `POST` | `/api/shops/{id}/pause` · `/resume` | 🔒 Owner: hide / show the shop and its items (`204`, idempotent) |
+| `DELETE` | `/api/shops/{id}` | 🔒 Owner: delete the shop and its available items. `409` while an item is reserved or has had a payment |
+| `POST` | `/api/shops/{id}/logo` · `/banner` | 🔒 Owner: upload (multipart, field `file`; JPEG/PNG/WebP; 2 MB for the logo, 5 MB for the banner). Replaces the previous image |
+| `DELETE` | `/api/shops/{id}/logo` · `/banner` | 🔒 Owner: remove the image (`204`) |
 | `POST` | `/api/stripe/webhook` | Called by Stripe (no JWT, verified by the `Stripe-Signature` header). Idempotent: `Reserved → Sold` once the payment is confirmed |
 
 🔒 = requires `Authorization: Bearer <token>`. Without a token the API answers `401`; with another user's token on someone else's listing, `403`.
+
+**Shops**
+
+Every listing belongs to one shop, and every shop to one user.
+
+- **Limit**: `Shops:MaxPerUser` in `appsettings.json` (2 by default). Paused shops count. Changing it needs no code change, only a restart.
+- **Slug** (`/b/{slug}`): 3 to 40 characters, lowercase letters, digits and single dashes, unique on the whole site, never one of `admin`, `api`, `compte`, `vendre`, `catalogue`, `connexion`, `inscription`, `aide`, `slug-available`. The rules live in `Services/ShopSlug.cs`.
+- **Pause**: the storefront answers `404`, the items leave the catalogue and new offers are refused. A reservation or payment already in progress carries on.
+- **Delete**: refused (`409`, the message suggests pausing) while an item is reserved or sold, or has had any payment, even an expired one. Otherwise the available items go with the shop.
+- **Items**: `Item.SellerId` is kept and always equals the shop's owner, so offers, payments and ownership checks are unchanged. Offers, favourites and purchases belong to the account, not to a shop.
+- **Migration `AddShops`** gives each existing seller an active shop named after their user name (slug made URL-safe, suffixed `-2`, `-3`... on a clash or a reserved word) and moves their items into it. Users without items get no shop. It is covered by `AddShopsMigrationTests`, which runs it on a database that already holds data.
 
 **Catalogue query parameters** (`GET /api/items`)
 
@@ -112,6 +133,7 @@ In the Development environment the app applies the EF Core migrations and insert
 | `minPrice` / `maxPrice` | `minPrice=10000` | |
 | `condition` | `condition=NewWithTags` | `NewWithTags`, `NewWithoutTags`, `VeryGood`, `Good`, `Satisfactory` |
 | `sellerId` | `sellerId=<guid>` | Only this seller's listings |
+| `shopId` | `shopId=<guid>` | Only this shop's listings |
 | `sort` | `sort=price_asc` | `newest` (default), `price_asc`, `price_desc` |
 | `page` / `pageSize` | `page=2&pageSize=20` | `pageSize` max 100 |
 
@@ -125,10 +147,10 @@ curl "http://localhost:5088/api/items?q=nike&sort=price_asc"
 
 ```
 src/JP.Api/
-├── Controllers/   HTTP endpoints (Auth, Users, Items, Categories, Offers, Payments, Stripe webhook)
-├── Services/      Business rules (offers, reservations, Stripe payments) and JWT creation
+├── Controllers/   HTTP endpoints (Auth, Users, Shops, Items, Categories, Offers, Payments, Stripe webhook)
+├── Services/      Business rules (shops, slugs, offers, reservations, Stripe payments, image format check) and JWT creation
 ├── Dtos/          Request/response models, kept separate from entities
-├── Entities/      Domain model: User, Category, Item, ItemPhoto, Offer, Payment, enums
+├── Entities/      Domain model: User, Shop, Category, Item, ItemPhoto, Offer, Payment, enums
 ├── Data/          AppDbContext (EF Core mapping) and demo seed data
 ├── Migrations/    EF Core migrations
 └── Program.cs     Service registration and HTTP pipeline
