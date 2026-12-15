@@ -13,6 +13,7 @@ public enum OfferError
     NotSeller,        // only the seller of the item may do this
     OwnItem,          // a seller cannot bid on their own listing
     ItemUnavailable,
+    ShopPaused,       // the shop is paused: it takes no new offers
     AmountTooHigh,    // offer must stay below the asking price
     AlreadyPending,   // this buyer already has a pending offer on the item
     AlreadyAnswered   // the offer is no longer pending
@@ -46,11 +47,13 @@ public class OfferService(AppDbContext db) : IOfferService
     {
         var item = await db.Items.AsNoTracking()
             .Where(i => i.Id == itemId)
-            .Select(i => new { i.SellerId, i.Price, i.Status })
+            .Select(i => new { i.SellerId, i.Price, i.Status, ShopStatus = i.Shop.Status })
             .FirstOrDefaultAsync(ct);
         if (item is null) return OfferError.NotFound;
         if (item.SellerId == buyerId) return OfferError.OwnItem;
         if (item.Status != ItemStatus.Available) return OfferError.ItemUnavailable;
+        // Offers already made and reservations in progress are left alone; only new offers are refused
+        if (item.ShopStatus != ShopStatus.Active) return OfferError.ShopPaused;
         if (amount >= item.Price) return OfferError.AmountTooHigh;
         if (await db.Offers.AnyAsync(o => o.ItemId == itemId && o.BuyerId == buyerId
                                           && o.Status == OfferStatus.Pending, ct))

@@ -77,6 +77,8 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             Conflict(Message("Vous ne pouvez pas faire une offre sur votre propre annonce.")),
         OfferError.ItemUnavailable =>
             Conflict(Message("Cet article n'est plus disponible.")),
+        OfferError.ShopPaused =>
+            Conflict(Message("Cette boutique est en pause : elle n'accepte plus d'offres pour le moment.")),
         OfferError.AlreadyPending =>
             Conflict(Message("Vous avez déjà une offre en attente sur cet article.")),
         OfferError.AlreadyAnswered =>

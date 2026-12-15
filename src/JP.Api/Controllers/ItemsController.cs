@@ -19,7 +19,9 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
     [HttpGet]
     public async Task<PagedResult<ItemSummaryDto>> Search([FromQuery] ItemQuery query)
     {
-        var items = db.Items.AsNoTracking().Where(i => i.Status == ItemStatus.Available);
+        // Items of a paused shop are out of the catalogue
+        var items = db.Items.AsNoTracking()
+            .Where(i => i.Status == ItemStatus.Available && i.Shop.Status == ShopStatus.Active);
 
         if (!string.IsNullOrWhiteSpace(query.Q))
         {
@@ -33,6 +35,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         if (query.MaxPrice is decimal max) items = items.Where(i => i.Price <= max);
         if (query.Condition is ItemCondition cond) items = items.Where(i => i.Condition == cond);
         if (query.SellerId is Guid sellerId) items = items.Where(i => i.SellerId == sellerId);
+        if (query.ShopId is Guid shopId) items = items.Where(i => i.ShopId == shopId);
 
         items = query.Sort switch
         {
@@ -48,7 +51,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
             .Select(i => new ItemSummaryDto(
                 i.Id, i.Title, i.Price, i.Brand, i.Size, i.Condition, i.Status,
                 i.Photos.OrderBy(p => p.Position).Select(p => p.Url).FirstOrDefault(),
-                i.Seller.UserName!, i.CreatedAt))
+                i.Seller.UserName!, new ShopRefDto(i.Shop.Slug, i.Shop.Name, i.Shop.LogoUrl), i.CreatedAt))
             .ToListAsync();
 
         return new PagedResult<ItemSummaryDto>(page, query.Page, query.PageSize, total);
@@ -65,6 +68,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
                 i.Id, i.Title, i.Description, i.Price, i.Brand, i.Size, i.Condition, i.Status,
                 new CategoryDto(i.Category.Id, i.Category.Name, i.Category.Slug, i.Category.ParentId),
                 new SellerDto(i.Seller.Id, i.Seller.UserName!, i.Seller.City),
+                new ShopRefDto(i.Shop.Slug, i.Shop.Name, i.Shop.LogoUrl),
                 i.Photos.OrderBy(p => p.Position).Select(p => p.Url).ToList(),
                 i.CreatedAt, i.UpdatedAt))
             .FirstOrDefaultAsync();
@@ -131,6 +135,21 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
             return Conflict(new ProblemDetails { Title = "Un article réservé ou vendu ne peut plus être modifié." });
         if (!await db.Categories.AnyAsync(c => c.Id == req.CategoryId))
             return InvalidField(nameof(req.CategoryId), "Catégorie inconnue");
+
+        // Moving the item to another shop. Only reachable while it is Available (checked above):
+        // a reserved or sold item stays where it is, because its sale is tied to that shop.
+        if (req.ShopId is Guid newShopId && newShopId != item.ShopId)
+        {
+            var shop = await db.Shops.AsNoTracking()
+                .Where(s => s.Id == newShopId)
+                .Select(s => new { s.OwnerId, s.Status })
+                .FirstOrDefaultAsync();
+            if (shop is null) return InvalidField(nameof(req.ShopId), "Boutique inconnue");
+            if (shop.OwnerId != userId) return Forbid(); // one's items only move between one's own shops
+            if (shop.Status != ShopStatus.Active)
+                return Conflict(new ProblemDetails { Title = "Cette boutique est en pause : reprenez-la pour y déplacer un article." });
+            item.ShopId = newShopId;
+        }
 
         item.Title = req.Title.Trim();
         item.Description = req.Description.Trim();

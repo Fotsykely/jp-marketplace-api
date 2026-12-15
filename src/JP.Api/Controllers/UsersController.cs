@@ -4,12 +4,13 @@ using Microsoft.EntityFrameworkCore;
 using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
+using JP.Api.Services;
 
 namespace JP.Api.Controllers;
 
 [ApiController]
 [Route("api/users")]
-public class UsersController(AppDbContext db) : ApiControllerBase
+public class UsersController(AppDbContext db, IShopService shops) : ApiControllerBase
 {
     // GET /api/users/{id}  (public: no email, no private data)
     [HttpGet("{id:guid}")]
@@ -20,10 +21,24 @@ public class UsersController(AppDbContext db) : ApiControllerBase
             .Where(u => u.Id == id)
             .Select(u => new SellerProfileDto(
                 u.Id, u.UserName!, u.City, u.CreatedAt,
-                u.Items.Count(i => i.Status == ItemStatus.Available)))
+                u.Items.Count(i => i.Status == ItemStatus.Available && i.Shop.Status == ShopStatus.Active),
+                u.Shops.Where(s => s.Status == ShopStatus.Active)
+                    .OrderBy(s => s.CreatedAt)
+                    .Select(s => new ShopRefDto(s.Slug, s.Name, s.LogoUrl))
+                    .ToList()))
             .FirstOrDefaultAsync();
 
         return profile is null ? NotFound() : profile;
+    }
+
+    // GET /api/users/me/shops   (all my shops, any status, with the limit and how many I use)
+    [Authorize]
+    [HttpGet("me/shops")]
+    public async Task<ActionResult<MyShopsDto>> GetMyShops(CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        return await shops.GetMineAsync(userId, ct);
     }
 
     // GET /api/users/me/favorites?page=1&pageSize=20  (most recently saved first)
@@ -46,7 +61,9 @@ public class UsersController(AppDbContext db) : ApiControllerBase
                 f.Item.Id, f.Item.Title, f.Item.Price, f.Item.Brand, f.Item.Size,
                 f.Item.Condition, f.Item.Status,
                 f.Item.Photos.OrderBy(p => p.Position).Select(p => p.Url).FirstOrDefault(),
-                f.Item.Seller.UserName!, f.Item.CreatedAt))
+                f.Item.Seller.UserName!,
+                new ShopRefDto(f.Item.Shop.Slug, f.Item.Shop.Name, f.Item.Shop.LogoUrl),
+                f.Item.CreatedAt))
             .ToListAsync(ct);
 
         return new PagedResult<ItemSummaryDto>(page, query.Page, query.PageSize, total);
