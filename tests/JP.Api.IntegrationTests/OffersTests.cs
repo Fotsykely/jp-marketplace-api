@@ -497,6 +497,7 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
         var fourth = await ReserveAsync(buyer, items[3].Id);
 
         Assert.Equal(HttpStatusCode.Conflict, fourth.StatusCode);
+        Assert.Contains("\"code\":\"too_many_reservations\"", await fourth.Content.ReadAsStringAsync());
         Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(items[3].Id));
 
         // Cancelling one reservation frees a slot...
@@ -591,6 +592,7 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
         var response = await seller.Client.PostAsync($"/api/offers/{offer.Id}/accept", null);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("buyer_too_many_reservations", await response.Content.ReadAsStringAsync());
         Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(target.Id));
         var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{target.Id}/offers"));
         Assert.Equal(OfferStatus.Pending, offers.Items.Single().Status);

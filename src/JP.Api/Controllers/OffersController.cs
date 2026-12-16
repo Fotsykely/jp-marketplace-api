@@ -148,9 +148,9 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         OfferError.NotReserved =>
             Conflict(Message("Les coordonnées ne sont visibles que pendant qu'un article est réservé.")),
         OfferError.TooManyReservations =>
-            Conflict(Message("Vous avez déjà le maximum de réservations en cours. Annulez-en une, ou attendez la remise, pour en faire une nouvelle.")),
+            Conflict(Message("Vous avez déjà le maximum de réservations en cours. Annulez-en une, ou attendez la remise, pour en faire une nouvelle.", "too_many_reservations")),
         OfferError.BuyerTooManyReservations =>
-            Conflict(Message("Cet acheteur a déjà atteint sa limite de réservations en cours : vous ne pouvez pas accepter son offre pour le moment.")),
+            Conflict(Message("Cet acheteur a déjà atteint sa limite de réservations en cours : vous ne pouvez pas accepter son offre pour le moment.", "buyer_too_many_reservations")),
         _ => StatusCode(StatusCodes.Status500InternalServerError)
     };
 
