@@ -24,7 +24,12 @@ builder.Services.AddIdentityCore<User>(o =>
         o.User.RequireUniqueEmail = true;
         o.Password.RequiredLength = 8;
     })
-    .AddEntityFrameworkStores<AppDbContext>();
+    .AddEntityFrameworkStores<AppDbContext>()
+    // Generates and checks the one-time tokens of the links in mails (password reset)
+    .AddDefaultTokenProviders();
+
+// A reset link works for one hour (the mail says so, from the same value)
+builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = AccountEmails.PasswordResetLifespan);
 
 // JWT: read the "Jwt" settings, then tell ASP.NET how to validate incoming tokens
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
@@ -41,6 +46,9 @@ builder.Services.AddHostedService<ReservationExpiryWorker>();
 // E-mails: services put them in the outbox (same transaction as their change), a worker sends them over SMTP
 builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.SectionName));
 builder.Services.Configure<EmailOutboxOptions>(builder.Configuration.GetSection(EmailOutboxOptions.SectionName));
+// Where the links of the mails point to (the Next.js site)
+builder.Services.Configure<FrontendOptions>(builder.Configuration.GetSection(FrontendOptions.SectionName));
+builder.Services.AddScoped<AccountLinks>();
 builder.Services.AddScoped<IEmailOutbox, EmailOutboxService>();
 builder.Services.AddScoped<EmailOutboxProcessor>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();

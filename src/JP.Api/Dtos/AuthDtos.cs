@@ -14,6 +14,11 @@ public record LoginRequest(
     [Required] string Login,
     [Required] string Password);
 
+public record ForgotPasswordRequest([Required, EmailAddress, StringLength(255)] string Email);
+
+/// <summary>The values of the link in the mail: the account id and the token, exactly as they were put in it.</summary>
+public record ResetPasswordRequest(Guid UserId, [Required] string Token, [Required] string NewPassword);
+
 public record AuthResponse(string AccessToken, DateTime ExpiresAt, UserDto User);
 
 /// <summary>What we return about an account. Never the password or its hash.</summary>

@@ -1,0 +1,47 @@
+using JP.Api.Services.Mailing;
+
+namespace JP.Api.UnitTests.Services;
+
+public class AccountEmailsTests
+{
+    private const string Link = "https://jp.test/mot-de-passe/nouveau?uid=1&token=abc";
+
+    [Fact]
+    public void PasswordReset_HasTheLinkTheNameAndTheLifespan()
+    {
+        var mail = AccountEmails.PasswordReset("alice", Link);
+
+        Assert.Equal("Réinitialise ton mot de passe", mail.Subject);
+        Assert.Contains("alice", mail.Text);
+        Assert.Contains(Link, mail.Text);
+        Assert.Contains("1 heure", mail.Text); // quoted from PasswordResetLifespan, not typed twice
+        Assert.Contains("Ignore ce message", mail.Text);
+    }
+
+    [Fact]
+    public void PasswordReset_EncodesAUserNameThatLooksLikeMarkup()
+    {
+        var mail = AccountEmails.PasswordReset("<b>x</b>", Link);
+
+        Assert.DoesNotContain("<b>x</b>", mail.Html);
+        Assert.Contains("&lt;b&gt;x&lt;/b&gt;", mail.Html);
+    }
+
+    [Fact]
+    public void PasswordChanged_TellsTheSessionsAreCut_AndLinksToTheRecoveryPage()
+    {
+        var mail = AccountEmails.PasswordChanged("alice", "https://jp.test/mot-de-passe-oublie");
+
+        Assert.Equal("Ton mot de passe a été modifié", mail.Subject);
+        Assert.Contains("déconnecté de tous tes appareils", mail.Text);
+        Assert.Contains("https://jp.test/mot-de-passe-oublie", mail.Text);
+    }
+
+    [Fact]
+    public void Lifespans_AreWhatTheSiteAnnounces()
+    {
+        Assert.Equal(TimeSpan.FromHours(1), AccountEmails.PasswordResetLifespan);
+        Assert.Equal(TimeSpan.FromDays(3), AccountEmails.EmailConfirmationLifespan);
+        Assert.Equal(TimeSpan.FromMinutes(2), AccountEmails.ResendDelay);
+    }
+}

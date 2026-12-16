@@ -3,15 +3,22 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.Services;
+using JP.Api.Services.Mailing;
 
 namespace JP.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public class AuthController(UserManager<User> userManager, TokenService tokenService) : ControllerBase
+public class AuthController(
+    UserManager<User> userManager,
+    TokenService tokenService,
+    AppDbContext db,
+    IEmailOutbox outbox,
+    AccountLinks links) : ControllerBase
 {
     // POST /api/auth/register
     [HttpPost("register")]
@@ -64,6 +71,62 @@ public class AuthController(UserManager<User> userManager, TokenService tokenSer
         var user = id is null ? null : await userManager.FindByIdAsync(id);
         return user is null ? Unauthorized() : UserDto.From(user);
     }
+
+    // POST /api/auth/forgot-password   { "email": "..." }
+    // ALWAYS answers 204, whether the account exists or not: this endpoint must not tell who has an account.
+    // If it exists, a mail with a one-time link goes to the outbox (at most one every 2 minutes per account).
+    [HttpPost("forgot-password")]
+    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest req, CancellationToken ct)
+    {
+        var user = await userManager.FindByEmailAsync(req.Email.Trim());
+        if (user is not null
+            && !await outbox.QueuedRecentlyAsync(user.Id, EmailKind.PasswordReset, AccountEmails.ResendDelay, ct))
+        {
+            // The token is tied to the account's security stamp: it stops working as soon as the password changes
+            var token = await userManager.GeneratePasswordResetTokenAsync(user);
+            outbox.Enqueue(user.Id, EmailKind.PasswordReset, user.Email!,
+                AccountEmails.PasswordReset(user.UserName!, links.ResetPassword(user.Id, token)));
+            await db.SaveChangesAsync(ct);
+        }
+        return NoContent();
+    }
+
+    // POST /api/auth/reset-password   { "userId": "...", "token": "...", "newPassword": "..." }
+    // userId and token are the two values of the link in the mail. On success the new password is saved,
+    // every session of the account is cut (security stamp), and the address counts as confirmed
+    // (only the owner of the mailbox could have used the link).
+    [HttpPost("reset-password")]
+    public async Task<IActionResult> ResetPassword(ResetPasswordRequest req, CancellationToken ct)
+    {
+        var user = await userManager.FindByIdAsync(req.UserId.ToString());
+        if (user is null || !AccountLinks.TryDecodeToken(req.Token, out var token))
+            return InvalidLink();
+
+        // The password change, the confirmation and the "password changed" mail are saved together or not at all
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        var result = await userManager.ResetPasswordAsync(user, token, req.NewPassword);
+        if (!result.Succeeded)
+        {
+            if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken)))
+                return InvalidLink();
+
+            // Weak password: the token is not used up, the person can try again with the same link
+            foreach (var error in result.Errors)
+                ModelState.AddModelError(nameof(ResetPasswordRequest.NewPassword), error.Description);
+            return ValidationProblem(ModelState);
+        }
+
+        user.EmailConfirmed = true;
+        outbox.Enqueue(user.Id, EmailKind.PasswordChanged, user.Email!,
+            AccountEmails.PasswordChanged(user.UserName!, links.ForgotPasswordPage()));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    private ObjectResult InvalidLink() =>
+        Problem(title: "Ce lien est invalide ou a expiré. Demande-en un nouveau.", statusCode: StatusCodes.Status400BadRequest);
 
     // POST /api/auth/logout-all  (requires a valid token)
     // Changing the security stamp makes every token issued before (this one included) fail
