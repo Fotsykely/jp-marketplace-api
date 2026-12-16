@@ -211,6 +211,25 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         return NoContent();
     }
 
+    // POST /api/items/{id}/mark-sold   (seller only)
+    // "Vente conclue": the buyer paid the seller in person, so the seller closes the sale.
+    // Reserved -> Sold. Available -> Sold is refused by the state machine: no reservation, no sale.
+    [Authorize]
+    [HttpPost("{id:guid}/mark-sold")]
+    public async Task<IActionResult> MarkSold(Guid id, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        var item = await db.Items.FindAsync([id], ct);
+        if (item is null) return NotFound();
+        if (item.SellerId != userId) return Forbid();
+        if (!item.TryTransitionTo(ItemStatus.Sold))
+            return Conflict(new ProblemDetails { Title = "Seul un article réservé peut être marqué comme vendu." });
+
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     // POST /api/items/{id}/photos   (multipart/form-data, field name: "file")
     [Authorize]
     [HttpPost("{id:guid}/photos")]

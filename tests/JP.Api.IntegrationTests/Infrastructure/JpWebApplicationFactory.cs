@@ -25,6 +25,8 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
         // UseSetting is read by Program.cs even for the values it reads eagerly (like Jwt:Key).
         builder.UseSetting("ConnectionStrings:Default", connectionString);
         builder.UseSetting("Jwt:Key", JwtKey);
+        // Online payment is off by default in the app; the Stripe tests need the checkout endpoint
+        builder.UseSetting("Payments:Enabled", "true");
         builder.UseSetting("Stripe:SecretKey", "sk_test_not_used_in_tests");
         builder.UseSetting("Stripe:WebhookSecret", StripeWebhookSecret);
 

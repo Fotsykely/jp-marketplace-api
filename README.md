@@ -46,7 +46,9 @@ Host=localhost;Port=5432;Database=jp_marketplace;Username=jp_marketplace;Passwor
 
 These are local development credentials only. Real secrets (JWT keys, payment keys) will go through `dotnet user-secrets`, never in the repository.
 
-### 2. Configure Stripe (test mode)
+### 2. Configure Stripe (test mode, optional)
+
+Online payment is **off by default** (`Payments:Enabled` is `false` in `appsettings.json`): the buyer pays the seller in person at handover, and the seller closes the sale with `mark-sold`. Skip this section unless you turn it on (`dotnet user-secrets set "Payments:Enabled" "true"`).
 
 Create a free [Stripe](https://dashboard.stripe.com/register) account, stay in **test mode**, and install the [Stripe CLI](https://docs.stripe.com/stripe-cli). The keys go through `dotnet user-secrets` (stored outside the repository):
 
@@ -98,7 +100,8 @@ In the Development environment the app applies the EF Core migrations and insert
 | `POST` | `/api/offers/{id}/accept` | 🔒 Accept an offer (seller only; declines the other pending offers on the item) |
 | `POST` | `/api/offers/{id}/decline` | 🔒 Decline an offer (seller only) |
 | `POST` | `/api/items/{id}/cancel-reservation` | 🔒 `Reserved → Available`; the accepted offer becomes `Cancelled` (seller only) |
-| `POST` | `/api/items/{id}/checkout` | 🔒 Create (or reuse) a Stripe Checkout Session for a reserved item (buyer of the accepted offer only). Returns `{ "url": "..." }` to redirect the buyer to |
+| `POST` | `/api/items/{id}/mark-sold` | 🔒 "Vente conclue": `Reserved → Sold` once the buyer paid in person (seller only; `409` if the item is not reserved) |
+| `POST` | `/api/items/{id}/checkout` | 🔒 Only when `Payments:Enabled` is `true` (`404` otherwise). Create (or reuse) a Stripe Checkout Session for a reserved item (buyer of the accepted offer only). Returns `{ "url": "..." }` to redirect the buyer to |
 | `GET` | `/api/shops?page=` | Active shops (slug, name, last update), for the sitemap |
 | `GET` | `/api/shops/{slug}` | Public storefront. `404` when unknown **or paused** |
 | `GET` | `/api/shops/slug-available?slug=` | `{ available, reason, suggestion }` while typing. `reason`: `Invalid`, `Reserved` or `Taken`; `suggestion`: first free alternative (`mialy-2`) |

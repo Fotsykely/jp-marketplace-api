@@ -3,6 +3,7 @@ using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.IntegrationTests.Infrastructure;
 using JP.Api.Services;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -63,6 +64,22 @@ public class PaymentTests(IntegrationFixture fixture) : IntegrationTestBase(fixt
         var response = await CreateClient().PostAsync($"/api/items/{Guid.NewGuid()}/checkout", null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Checkout_WhenOnlinePaymentIsDisabled_Returns404_EvenForTheBuyerOfAReservedItem()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var (item, _) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+        // The test host turns Payments:Enabled on; this second host runs with the application default
+        using var withoutPayments = Fixture.Factory.WithWebHostBuilder(b => b.UseSetting("Payments:Enabled", "false"));
+        using var client = withoutPayments.CreateClient();
+        client.DefaultRequestHeaders.Authorization = buyer.Client.DefaultRequestHeaders.Authorization;
+
+        var response = await client.PostAsync($"/api/items/{item.Id}/checkout", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Fact]

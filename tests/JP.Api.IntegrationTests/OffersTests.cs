@@ -349,6 +349,78 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
         Assert.Equal(ItemStatus.Sold, await GetItemStatusAsync(item.Id));
     }
 
+    // ---------- Mark sold ("Vente conclue": the buyer paid in person) ----------
+
+    [Fact]
+    public async Task MarkSold_BySellerOfAReservedItem_Returns204_AndTheItemIsSold()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var (item, offer) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+
+        var response = await seller.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(ItemStatus.Sold, await GetItemStatusAsync(item.Id));
+        // The agreed price stays on record
+        var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{item.Id}/offers"));
+        Assert.Equal(OfferStatus.Accepted, offers.Items.Single(o => o.Id == offer.Id).Status);
+    }
+
+    [Fact]
+    public async Task MarkSold_ByTheBuyerOrAStranger_Returns403_AndTheItemStaysReserved()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var stranger = await RegisterUserAsync("mallory");
+        var (item, _) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+
+        var byBuyer = await buyer.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
+        var byStranger = await stranger.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, byBuyer.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, byStranger.StatusCode);
+        Assert.Equal(ItemStatus.Reserved, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task MarkSold_OfAnItemThatIsNotReserved_Returns409_AndTheItemStaysAvailable()
+    {
+        var seller = await RegisterUserAsync();
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+
+        var response = await seller.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task MarkSold_OfAnItemAlreadySold_Returns409()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var (item, _) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+        (await seller.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null)).EnsureSuccessStatusCode();
+
+        var again = await seller.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Equal(ItemStatus.Sold, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task MarkSold_OfUnknownItem_Returns404_AndWithoutTokenReturns401()
+    {
+        var seller = await RegisterUserAsync();
+
+        var unknown = await seller.Client.PostAsync($"/api/items/{Guid.NewGuid()}/mark-sold", null);
+        var anonymous = await CreateClient().PostAsync($"/api/items/{Guid.NewGuid()}/mark-sold", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
     [Fact]
     public async Task CancelReservation_OfUnknownItem_Returns404_AndWithoutTokenReturns401()
     {

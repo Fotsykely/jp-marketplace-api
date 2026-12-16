@@ -39,6 +39,9 @@ builder.Services.AddHostedService<ReservationExpiryWorker>();
 builder.Services.Configure<ShopOptions>(builder.Configuration.GetSection(ShopOptions.SectionName));
 builder.Services.AddScoped<IShopService, ShopService>();
 
+// Online payment is switched off by default (see the "Payments" section of appsettings)
+builder.Services.Configure<PaymentsOptions>(builder.Configuration.GetSection(PaymentsOptions.SectionName));
+
 // Stripe: keys come from user-secrets (Stripe:SecretKey, Stripe:WebhookSecret)
 builder.Services.Configure<StripeOptions>(builder.Configuration.GetSection(StripeOptions.SectionName));
 Stripe.StripeConfiguration.ApiKey = builder.Configuration[$"{StripeOptions.SectionName}:SecretKey"];
