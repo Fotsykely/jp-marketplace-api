@@ -184,9 +184,10 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         return NoContent();
     }
 
-    // POST /api/items/{id}/cancel-reservation   (seller only)
+    // POST /api/items/{id}/cancel-reservation   (the seller, or the buyer of the accepted offer)
     // Reserved -> Available, and the accepted offer is marked Cancelled so that an item
     // never carries two accepted offers. One SaveChanges = one transaction.
+    // A buyer who cannot make it frees the item at once, and one of their reservation slots.
     [Authorize]
     [HttpPost("{id:guid}/cancel-reservation")]
     public async Task<IActionResult> CancelReservation(Guid id, CancellationToken ct)
@@ -195,12 +196,13 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
 
         var item = await db.Items.FindAsync([id], ct);
         if (item is null) return NotFound();
-        if (item.SellerId != userId) return Forbid();
+        var accepted = await db.Offers
+            .FirstOrDefaultAsync(o => o.ItemId == id && o.Status == OfferStatus.Accepted, ct);
+        // Authenticated is not enough: only the two people behind the reservation may end it
+        if (item.SellerId != userId && accepted?.BuyerId != userId) return Forbid();
         if (!item.TryTransitionTo(ItemStatus.Available))
             return Conflict(new ProblemDetails { Title = "Seul un article réservé peut voir sa réservation annulée." });
 
-        var accepted = await db.Offers
-            .FirstOrDefaultAsync(o => o.ItemId == id && o.Status == OfferStatus.Accepted, ct);
         if (accepted is not null)
         {
             accepted.Status = OfferStatus.Cancelled;

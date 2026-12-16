@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.IntegrationTests.Infrastructure;
+using JP.Api.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace JP.Api.IntegrationTests;
 
@@ -11,6 +13,9 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
 {
     private Task<HttpResponseMessage> PostOfferAsync(TestUser buyer, Guid itemId, decimal amount) =>
         buyer.Client.PostAsJsonAsync($"/api/items/{itemId}/offers", new CreateOfferRequest(amount), Json);
+
+    private Task<HttpResponseMessage> ReserveAsync(TestUser buyer, Guid itemId) =>
+        buyer.Client.PostAsync($"/api/items/{itemId}/reserve", null);
 
     private static Task<PagedResult<OfferDto>> ReadPageAsync(HttpResponseMessage response) =>
         response.Content.ReadFromJsonAsync<PagedResult<OfferDto>>(Json)!;
@@ -312,11 +317,45 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
     }
 
     [Fact]
-    public async Task CancelReservation_ByANonSeller_Returns403()
+    public async Task CancelReservation_ByAStranger_Returns403_AndTheItemStaysReserved()
     {
         var seller = await RegisterUserAsync("alice");
         var buyer = await RegisterUserAsync("bob");
+        var stranger = await RegisterUserAsync("mallory");
         var (item, _) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+
+        var response = await stranger.Client.PostAsync($"/api/items/{item.Id}/cancel-reservation", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(ItemStatus.Reserved, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task CancelReservation_ByTheBuyer_Returns204_AndFreesTheItemAndTheirSlot()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var (item, offer) = await CreateReservedItemAsync(seller, buyer, await CreateCategoryAsync());
+
+        var response = await buyer.Client.PostAsync($"/api/items/{item.Id}/cancel-reservation", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+        var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{item.Id}/offers"));
+        Assert.Equal(OfferStatus.Cancelled, offers.Items.Single(o => o.Id == offer.Id).Status);
+    }
+
+    [Fact]
+    public async Task CancelReservation_ByABuyerWhoseOfferWasAlreadyCancelled_Returns403()
+    {
+        // Only the buyer behind the CURRENT reservation counts: an old one cannot touch the item
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var other = await RegisterUserAsync("carol");
+        var category = await CreateCategoryAsync();
+        var (item, _) = await CreateReservedItemAsync(seller, buyer, category);
+        (await buyer.Client.PostAsync($"/api/items/{item.Id}/cancel-reservation", null)).EnsureSuccessStatusCode();
+        (await ReserveAsync(other, item.Id)).EnsureSuccessStatusCode();
 
         var response = await buyer.Client.PostAsync($"/api/items/{item.Id}/cancel-reservation", null);
 
@@ -347,6 +386,231 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(ItemStatus.Sold, await GetItemStatusAsync(item.Id));
+    }
+
+    // ---------- Reserve at the asking price ----------
+
+    [Fact]
+    public async Task Reserve_AtTheAskingPrice_Returns201_WithAnAlreadyAcceptedOffer()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), price: 50m);
+
+        var response = await ReserveAsync(buyer, item.Id);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var offer = (await response.Content.ReadFromJsonAsync<OfferDto>(Json))!;
+        Assert.Equal(OfferStatus.Accepted, offer.Status);
+        Assert.Equal(50m, offer.Amount);
+        Assert.Equal(buyer.Id, offer.BuyerId);
+        Assert.NotNull(offer.RespondedAt); // the moment the 48 h start
+        Assert.Equal(ItemStatus.Reserved, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task Reserve_DeclinesThePendingOffersOfEveryone_TheBuyersOwnIncluded()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var rival = await RegisterUserAsync("carol");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), price: 50m);
+        var own = await MakeOfferAsync(buyer, item.Id, 30m);
+        var rivalOffer = await MakeOfferAsync(rival, item.Id, 35m);
+
+        (await ReserveAsync(buyer, item.Id)).EnsureSuccessStatusCode();
+
+        var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{item.Id}/offers"));
+        Assert.Equal(OfferStatus.Declined, offers.Items.Single(o => o.Id == own.Id).Status);
+        Assert.Equal(OfferStatus.Declined, offers.Items.Single(o => o.Id == rivalOffer.Id).Status);
+        Assert.Equal(1, offers.Items.Count(o => o.Status == OfferStatus.Accepted));
+    }
+
+    [Fact]
+    public async Task Reserve_OnYourOwnItem_Returns409()
+    {
+        var seller = await RegisterUserAsync();
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+
+        var response = await ReserveAsync(seller, item.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+    }
+
+    [Theory]
+    [InlineData(ItemStatus.Reserved)]
+    [InlineData(ItemStatus.Sold)]
+    public async Task Reserve_OfAnItemThatIsNotAvailable_Returns409(ItemStatus status)
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+        await SetItemStatusAsync(item.Id, status);
+
+        var response = await ReserveAsync(buyer, item.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(status, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task Reserve_InAPausedShop_Returns409()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+        await WithDbAsync(async db =>
+        {
+            db.Shops.Single(s => s.Slug == item.Shop.Slug).Status = ShopStatus.Paused;
+            await db.SaveChangesAsync();
+        });
+
+        var response = await ReserveAsync(buyer, item.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task Reserve_OfUnknownItem_Returns404_AndWithoutTokenReturns401()
+    {
+        var buyer = await RegisterUserAsync();
+
+        var unknown = await ReserveAsync(buyer, Guid.NewGuid());
+        var anonymous = await CreateClient().PostAsync($"/api/items/{Guid.NewGuid()}/reserve", null);
+
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reserve_PastTheLimit_Returns409_UntilASlotIsFreed()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var category = await CreateCategoryAsync();
+        var items = new List<ItemDetailDto>();
+        for (var i = 0; i < 4; i++) items.Add(await CreateItemAsync(seller, category, title: $"Robe {i}"));
+        foreach (var held in items.Take(3)) (await ReserveAsync(buyer, held.Id)).EnsureSuccessStatusCode();
+
+        var fourth = await ReserveAsync(buyer, items[3].Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, fourth.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(items[3].Id));
+
+        // Cancelling one reservation frees a slot...
+        (await buyer.Client.PostAsync($"/api/items/{items[0].Id}/cancel-reservation", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Created, (await ReserveAsync(buyer, items[3].Id)).StatusCode);
+        // ...and so does a completed sale
+        (await seller.Client.PostAsync($"/api/items/{items[1].Id}/mark-sold", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Created, (await ReserveAsync(buyer, items[0].Id)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reserve_TheLimitIsPerBuyer()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var greedy = await RegisterUserAsync("bob");
+        var other = await RegisterUserAsync("carol");
+        var category = await CreateCategoryAsync();
+        for (var i = 0; i < 3; i++)
+            (await ReserveAsync(greedy, (await CreateItemAsync(seller, category)).Id)).EnsureSuccessStatusCode();
+        var free = await CreateItemAsync(seller, category);
+
+        var response = await ReserveAsync(other, free.Id);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reserve_ByTheSameBuyerInParallel_NeverGoesPastTheLimit()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var category = await CreateCategoryAsync();
+        var items = new List<ItemDetailDto>();
+        for (var i = 0; i < 8; i++) items.Add(await CreateItemAsync(seller, category, title: $"Robe {i}"));
+
+        var responses = await Task.WhenAll(items.Select(i => ReserveAsync(buyer, i.Id)));
+
+        Assert.Equal(3, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(5, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(3, await WithDbAsync(db => Task.FromResult(db.Items.Count(i => i.Status == ItemStatus.Reserved))));
+    }
+
+    [Fact]
+    public async Task Reserve_ByTwoBuyersAtTheSameTime_OnlyOneWins()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var bob = await RegisterUserAsync("bob");
+        var carol = await RegisterUserAsync("carol");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+
+        var responses = await Task.WhenAll(ReserveAsync(bob, item.Id), ReserveAsync(carol, item.Id));
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(1, await WithDbAsync(db => Task.FromResult(
+            db.Offers.Count(o => o.ItemId == item.Id && o.Status == OfferStatus.Accepted))));
+    }
+
+    [Fact]
+    public async Task Reserve_ThenExpiry_PutsTheItemBackOnSale()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+        var offer = (await (await ReserveAsync(buyer, item.Id)).Content.ReadFromJsonAsync<OfferDto>(Json))!;
+        await WithDbAsync(async db =>
+        {
+            db.Offers.Single(o => o.Id == offer.Id).RespondedAt = DateTime.UtcNow.AddHours(-49);
+            await db.SaveChangesAsync();
+        });
+
+        int released;
+        using (var scope = Fixture.Factory.Services.CreateScope())
+            released = await scope.ServiceProvider.GetRequiredService<IReservationService>()
+                .ExpireStaleAsync(DateTime.UtcNow.AddHours(-48), CancellationToken.None);
+
+        Assert.Equal(1, released);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task Accept_AnOfferOfABuyerWhoHoldsTheMaximum_Returns409_AndNothingChanges()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var category = await CreateCategoryAsync();
+        var target = await CreateItemAsync(seller, category, price: 50m);
+        var offer = await MakeOfferAsync(buyer, target.Id, 40m);
+        for (var i = 0; i < 3; i++)
+            (await ReserveAsync(buyer, (await CreateItemAsync(seller, category)).Id)).EnsureSuccessStatusCode();
+
+        var response = await seller.Client.PostAsync($"/api/offers/{offer.Id}/accept", null);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(target.Id));
+        var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{target.Id}/offers"));
+        Assert.Equal(OfferStatus.Pending, offers.Items.Single().Status);
+    }
+
+    [Fact]
+    public async Task Accept_WhileAnotherBuyerReservesTheSameItem_OnlyOneReservationExists()
+    {
+        var seller = await RegisterUserAsync("alice");
+        var bob = await RegisterUserAsync("bob");
+        var carol = await RegisterUserAsync("carol");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), price: 50m);
+        var offer = await MakeOfferAsync(bob, item.Id, 40m);
+
+        var responses = await Task.WhenAll(
+            seller.Client.PostAsync($"/api/offers/{offer.Id}/accept", null), ReserveAsync(carol, item.Id));
+
+        Assert.Equal(1, responses.Count(r => r.IsSuccessStatusCode));
+        Assert.Equal(1, await WithDbAsync(db => Task.FromResult(
+            db.Offers.Count(o => o.ItemId == item.Id && o.Status == OfferStatus.Accepted))));
     }
 
     // ---------- Mark sold ("Vente conclue": the buyer paid in person) ----------

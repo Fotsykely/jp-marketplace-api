@@ -25,6 +25,19 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             : ToError(result.Error.Value);
     }
 
+    // POST /api/items/{itemId}/reserve   (no body: reserves at the asking price for 48 h)
+    // Returns the offer created already accepted. The buyer then pays the seller in person.
+    [HttpPost("api/items/{itemId:guid}/reserve")]
+    public async Task<ActionResult<OfferDto>> Reserve(Guid itemId, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        var result = await offers.ReserveAsync(itemId, userId, ct);
+        return result.Error is null
+            ? StatusCode(StatusCodes.Status201Created, result.Value)
+            : ToError(result.Error.Value);
+    }
+
     // GET /api/items/{itemId}/offers   (seller only: offers received on this listing)
     [HttpGet("api/items/{itemId:guid}/offers")]
     public async Task<ActionResult<PagedResult<OfferDto>>> ListForItem(
@@ -83,6 +96,10 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             Conflict(Message("Vous avez déjà une offre en attente sur cet article.")),
         OfferError.AlreadyAnswered =>
             Conflict(Message("Cette offre a déjà reçu une réponse.")),
+        OfferError.TooManyReservations =>
+            Conflict(Message("Vous avez déjà le maximum de réservations en cours. Annulez-en une, ou attendez la remise, pour en faire une nouvelle.")),
+        OfferError.BuyerTooManyReservations =>
+            Conflict(Message("Cet acheteur a déjà atteint sa limite de réservations en cours : vous ne pouvez pas accepter son offre pour le moment.")),
         _ => StatusCode(StatusCodes.Status500InternalServerError)
     };
 

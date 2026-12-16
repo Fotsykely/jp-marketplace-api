@@ -33,6 +33,8 @@ builder.Services.AddScoped<IOfferService, OfferService>();
 // Reservations that nobody pays go back on sale after a while (see appsettings)
 builder.Services.Configure<ReservationExpiryOptions>(builder.Configuration.GetSection(ReservationExpiryOptions.SectionName));
 builder.Services.AddScoped<IReservationService, ReservationService>();
+// ... and a buyer cannot hold more than a few at once (see the "Reservations" section)
+builder.Services.Configure<ReservationLimitOptions>(builder.Configuration.GetSection(ReservationLimitOptions.SectionName));
 builder.Services.AddHostedService<ReservationExpiryWorker>();
 
 // How many shops a user may own (see the "Shops" section of appsettings)
