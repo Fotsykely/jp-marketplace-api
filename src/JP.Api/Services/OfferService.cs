@@ -12,10 +12,13 @@ public enum OfferError
 {
     NotFound,
     NotSeller,        // only the seller of the item may do this
+    NotYourTurn,      // only the party who did NOT propose this price may answer it
     OwnItem,          // a seller cannot bid on their own listing
     ItemUnavailable,
     ShopPaused,       // the shop is paused: it takes no new offers
     AmountTooHigh,    // offer must stay below the asking price
+    CounterTooLow,    // a seller's counter-offer must be above the buyer's price
+    CounterTooHigh,   // a buyer's answer to a counter-offer must be below the seller's price
     AlreadyPending,   // this buyer already has a pending offer on the item
     AlreadyAnswered,  // the offer is no longer pending
     TooManyReservations,      // the buyer who asks already holds the maximum number of reservations
@@ -37,8 +40,11 @@ public interface IOfferService
     Task<OfferOutcome<OfferDto>> ReserveAsync(Guid itemId, Guid buyerId, CancellationToken ct);
     Task<OfferOutcome<PagedResult<OfferDto>>> ListForItemAsync(Guid itemId, Guid sellerId, PageQuery query, CancellationToken ct);
     Task<PagedResult<OfferDto>> ListMadeByAsync(Guid buyerId, PageQuery query, CancellationToken ct);
-    Task<OfferOutcome<OfferDto>> AcceptAsync(Guid offerId, Guid sellerId, CancellationToken ct);
-    Task<OfferOutcome<OfferDto>> DeclineAsync(Guid offerId, Guid sellerId, CancellationToken ct);
+    Task<OfferOutcome<OfferDto>> AcceptAsync(Guid offerId, Guid userId, CancellationToken ct);
+    Task<OfferOutcome<OfferDto>> DeclineAsync(Guid offerId, Guid userId, CancellationToken ct);
+
+    /// <summary>Answers a pending offer with another price: the old offer is Countered, a new one is Pending.</summary>
+    Task<OfferOutcome<OfferDto>> CounterAsync(Guid offerId, Guid userId, decimal amount, CancellationToken ct);
 }
 
 public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> limits) : IOfferService
@@ -46,7 +52,7 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
     // Entity -> DTO projection, so EF only reads the needed columns
     private static readonly Expression<Func<Offer, OfferDto>> ToDto = o => new OfferDto(
         o.Id, o.ItemId, o.Item.Title, o.Item.Price, o.BuyerId, o.Buyer.UserName!,
-        o.Amount, o.Status, o.CreatedAt, o.RespondedAt);
+        o.Amount, o.Status, o.CreatedAt, o.RespondedAt, o.ProposedBy);
 
     public async Task<OfferOutcome<OfferDto>> CreateAsync(
         Guid itemId, Guid buyerId, decimal amount, CancellationToken ct)
@@ -108,19 +114,23 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
     }
 
     // Accepting reserves the item and declines the other pending offers on it.
-    public async Task<OfferOutcome<OfferDto>> AcceptAsync(Guid offerId, Guid sellerId, CancellationToken ct)
+    // The seller accepts the buyer's offers, the buyer accepts the seller's counter-offers.
+    public async Task<OfferOutcome<OfferDto>> AcceptAsync(Guid offerId, Guid userId, CancellationToken ct)
     {
-        var offer = await db.Offers.AsNoTracking()
-            .Where(o => o.Id == offerId)
-            .Select(o => new { o.ItemId, o.BuyerId, o.Amount, o.Status, o.Item.SellerId })
-            .FirstOrDefaultAsync(ct);
+        var offer = await FindForAnswerAsync(offerId, ct);
         if (offer is null) return OfferError.NotFound;
-        if (offer.SellerId != sellerId) return OfferError.NotSeller;
+        if (offer.ResponderId != userId) return OfferError.NotYourTurn;
         if (offer.Status != OfferStatus.Pending) return OfferError.AlreadyAnswered;
 
         var reserved = await ReserveItemAsync(offer.ItemId, offer.BuyerId, offer.Amount, offerId, ct);
         if (reserved.Error is OfferError error)
-            return error == OfferError.TooManyReservations ? OfferError.BuyerTooManyReservations : error;
+        {
+            // The same limit reads differently for the buyer ("you") and for the seller ("this buyer")
+            var sellerAccepting = userId != offer.BuyerId;
+            return error == OfferError.TooManyReservations && sellerAccepting
+                ? OfferError.BuyerTooManyReservations
+                : error;
+        }
 
         return await GetDtoAsync(offerId, ct);
     }
@@ -192,19 +202,82 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         return acceptedId;
     }
 
-    public async Task<OfferOutcome<OfferDto>> DeclineAsync(Guid offerId, Guid sellerId, CancellationToken ct)
+    public async Task<OfferOutcome<OfferDto>> DeclineAsync(Guid offerId, Guid userId, CancellationToken ct)
     {
-        var offer = await db.Offers.Include(o => o.Item).FirstOrDefaultAsync(o => o.Id == offerId, ct);
+        var offer = await FindForAnswerAsync(offerId, ct);
         if (offer is null) return OfferError.NotFound;
-        if (offer.Item.SellerId != sellerId) return OfferError.NotSeller;
+        if (offer.ResponderId != userId) return OfferError.NotYourTurn;
         if (offer.Status != OfferStatus.Pending) return OfferError.AlreadyAnswered;
 
-        offer.Status = OfferStatus.Declined;
-        offer.RespondedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        // "WHERE Status = Pending": if an accept or a counter got there first, this one loses
+        var declined = await db.Offers
+            .Where(o => o.Id == offerId && o.Status == OfferStatus.Pending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(o => o.Status, OfferStatus.Declined)
+                .SetProperty(o => o.RespondedAt, DateTime.UtcNow), ct);
+        if (declined == 0) return OfferError.AlreadyAnswered;
 
         return await GetDtoAsync(offerId, ct);
     }
+
+    // Counter-offer: the party who has to answer proposes another price instead.
+    // The offer on the table becomes Countered and a new Pending offer, proposed by the answering party,
+    // takes its place (still one pending offer per buyer and item). Prices must converge:
+    // the seller goes up from the buyer's price (never to the asking price), the buyer goes down from the seller's.
+    public async Task<OfferOutcome<OfferDto>> CounterAsync(
+        Guid offerId, Guid userId, decimal amount, CancellationToken ct)
+    {
+        var offer = await FindForAnswerAsync(offerId, ct);
+        if (offer is null) return OfferError.NotFound;
+        if (offer.ResponderId != userId) return OfferError.NotYourTurn;
+        if (offer.Status != OfferStatus.Pending) return OfferError.AlreadyAnswered;
+        if (offer.ItemStatus != ItemStatus.Available) return OfferError.ItemUnavailable;
+        // A counter-offer is a new proposal: a paused shop takes none, like it takes no new offers
+        if (offer.ShopStatus != ShopStatus.Active) return OfferError.ShopPaused;
+        if (amount >= offer.ItemPrice) return OfferError.AmountTooHigh;
+
+        var sellerCounters = userId == offer.SellerId;
+        if (sellerCounters && amount <= offer.Amount) return OfferError.CounterTooLow;
+        if (!sellerCounters && amount >= offer.Amount) return OfferError.CounterTooHigh;
+
+        var now = DateTime.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var countered = await db.Offers
+            .Where(o => o.Id == offerId && o.Status == OfferStatus.Pending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(o => o.Status, OfferStatus.Countered)
+                .SetProperty(o => o.RespondedAt, now), ct);
+        if (countered == 0) return OfferError.AlreadyAnswered; // leaving without commit = rollback
+
+        // Only after the old offer stopped being Pending: the unique index allows one Pending per buyer and item
+        var next = new Offer
+        {
+            ItemId = offer.ItemId, BuyerId = offer.BuyerId, Amount = amount,
+            ProposedBy = sellerCounters ? OfferParty.Seller : OfferParty.Buyer
+        };
+        db.Offers.Add(next);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return await GetDtoAsync(next.Id, ct);
+    }
+
+    /// <summary>What is needed to decide who may answer an offer and whether the item still allows it.</summary>
+    private sealed record AnswerContext(
+        Guid ItemId, Guid BuyerId, Guid SellerId, decimal Amount, OfferStatus Status, OfferParty ProposedBy,
+        decimal ItemPrice, ItemStatus ItemStatus, ShopStatus ShopStatus)
+    {
+        /// <summary>The party who did NOT propose the price: the only one who can accept, decline or counter it.</summary>
+        public Guid ResponderId => ProposedBy == OfferParty.Buyer ? SellerId : BuyerId;
+    }
+
+    private Task<AnswerContext?> FindForAnswerAsync(Guid offerId, CancellationToken ct) =>
+        db.Offers.AsNoTracking()
+            .Where(o => o.Id == offerId)
+            .Select(o => new AnswerContext(
+                o.ItemId, o.BuyerId, o.Item.SellerId, o.Amount, o.Status, o.ProposedBy,
+                o.Item.Price, o.Item.Status, o.Item.Shop.Status))
+            .FirstOrDefaultAsync(ct);
 
     private Task<OfferDto> GetDtoAsync(Guid id, CancellationToken ct) =>
         db.Offers.AsNoTracking().Where(o => o.Id == id).Select(ToDto).FirstAsync(ct);

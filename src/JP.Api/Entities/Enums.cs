@@ -28,10 +28,18 @@ public enum ShopStatus
 /// <summary>Lifecycle of a price offer. Pending is the only state that can still change.</summary>
 public enum OfferStatus
 {
-    Pending,  // Waiting for the seller
-    Accepted, // Seller agreed to the price
-    Declined, // Seller refused (or another offer was accepted)
-    Cancelled // Was accepted, then the reservation was cancelled
+    Pending,   // Waiting for the other party (the seller, or the buyer after a counter-offer)
+    Accepted,  // The other party agreed to the price
+    Declined,  // The other party refused (or another offer was accepted)
+    Cancelled, // Was accepted, then the reservation was cancelled
+    Countered  // Answered with another price: the new proposal is a new offer
+}
+
+/// <summary>Who put a price on the table. The other party is the one who has to answer.</summary>
+public enum OfferParty
+{
+    Buyer,
+    Seller
 }
 
 /// <summary>Lifecycle of a Stripe payment.</summary>

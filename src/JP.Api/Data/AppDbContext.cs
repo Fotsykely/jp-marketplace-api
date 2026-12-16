@@ -98,6 +98,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.Property(o => o.Amount).HasPrecision(10, 2);
             e.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(o => o.ProposedBy).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(o => new { o.ItemId, o.Status });
             // At most one pending offer per buyer and item, enforced by the database itself
             e.HasIndex(o => new { o.ItemId, o.BuyerId }).IsUnique()

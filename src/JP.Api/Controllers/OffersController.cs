@@ -59,7 +59,8 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         return await offers.ListMadeByAsync(userId, query, ct);
     }
 
-    // POST /api/offers/{id}/accept   (seller only)
+    // POST /api/offers/{id}/accept   (the party who did NOT propose this price: the seller for an offer,
+    // the buyer for a counter-offer)
     [HttpPost("api/offers/{id:guid}/accept")]
     public async Task<ActionResult<OfferDto>> Accept(Guid id, CancellationToken ct)
     {
@@ -69,7 +70,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         return result.Error is null ? result.Value! : ToError(result.Error.Value);
     }
 
-    // POST /api/offers/{id}/decline   (seller only)
+    // POST /api/offers/{id}/decline   (same party as accept)
     [HttpPost("api/offers/{id:guid}/decline")]
     public async Task<ActionResult<OfferDto>> Decline(Guid id, CancellationToken ct)
     {
@@ -79,13 +80,33 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         return result.Error is null ? result.Value! : ToError(result.Error.Value);
     }
 
+    // POST /api/offers/{id}/counter   { "amount": 45 }   (same party as accept)
+    // Answers with another price: the offer becomes Countered, and the new proposal (Pending) is
+    // for the other party to answer. Returns the NEW offer.
+    [HttpPost("api/offers/{id:guid}/counter")]
+    public async Task<ActionResult<OfferDto>> Counter(
+        Guid id, CounterOfferRequest request, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        var result = await offers.CounterAsync(id, userId, request.Amount, ct);
+        return result.Error is null
+            ? StatusCode(StatusCodes.Status201Created, result.Value)
+            : ToError(result.Error.Value);
+    }
+
     // Single place that decides which HTTP status and message goes with each business error
     private ActionResult ToError(OfferError error) => error switch
     {
         OfferError.NotFound => NotFound(),
         OfferError.NotSeller => Forbid(),
+        OfferError.NotYourTurn => Forbid(),
         OfferError.AmountTooHigh =>
             InvalidField("amount", "L'offre doit être inférieure au prix de l'article."),
+        OfferError.CounterTooLow =>
+            InvalidField("amount", "Votre contre-offre doit être supérieure à l'offre de l'acheteur."),
+        OfferError.CounterTooHigh =>
+            InvalidField("amount", "Votre proposition doit être inférieure à la contre-offre du vendeur."),
         OfferError.OwnItem =>
             Conflict(Message("Vous ne pouvez pas faire une offre sur votre propre annonce.")),
         OfferError.ItemUnavailable =>
