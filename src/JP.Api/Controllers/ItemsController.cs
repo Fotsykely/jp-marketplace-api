@@ -214,21 +214,41 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
     }
 
     // POST /api/items/{id}/mark-sold   (seller only)
-    // "Vente conclue": the buyer paid the seller in person, so the seller closes the sale.
-    // Reserved -> Sold. Available -> Sold is refused by the state machine: no reservation, no sale.
+    // "Vente conclue": the seller closes the sale. From Reserved it is the handover to the buyer
+    // who reserved; from Available it is a sale made elsewhere (Facebook, a friend...) that the
+    // seller reports so the listing stops being offered. Sold is final.
     [Authorize]
     [HttpPost("{id:guid}/mark-sold")]
     public async Task<IActionResult> MarkSold(Guid id, CancellationToken ct)
     {
         if (CurrentUserId is not Guid userId) return Unauthorized();
 
-        var item = await db.Items.FindAsync([id], ct);
+        var item = await db.Items.AsNoTracking()
+            .Where(i => i.Id == id)
+            .Select(i => new { i.SellerId, i.Status })
+            .FirstOrDefaultAsync(ct);
         if (item is null) return NotFound();
         if (item.SellerId != userId) return Forbid();
-        if (!item.TryTransitionTo(ItemStatus.Sold))
-            return Conflict(new ProblemDetails { Title = "Seul un article réservé peut être marqué comme vendu." });
+        if (item.Status == ItemStatus.Sold)
+            return Conflict(new ProblemDetails { Title = "Cet article est déjà vendu." });
 
-        await db.SaveChangesAsync(ct);
+        var now = DateTime.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // "Status != Sold" is the guard against a double click or a request racing this one
+        var sold = await db.Items
+            .Where(i => i.Id == id && i.Status != ItemStatus.Sold)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.Status, ItemStatus.Sold)
+                .SetProperty(i => i.UpdatedAt, now), ct);
+        if (sold == 0) return Conflict(new ProblemDetails { Title = "Cet article est déjà vendu." });
+
+        // Offers still waiting for an answer will never get one: close them
+        await db.Offers
+            .Where(o => o.ItemId == id && o.Status == OfferStatus.Pending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(o => o.Status, OfferStatus.Declined)
+                .SetProperty(o => o.RespondedAt, now), ct);
+        await tx.CommitAsync(ct);
         return NoContent();
     }
 

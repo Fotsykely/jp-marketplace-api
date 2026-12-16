@@ -27,13 +27,14 @@ public class Item
     public List<ItemPhoto> Photos { get; set; } = [];
 
     // The state machine: the only legal status changes. Everything else is refused.
-    //   Available -> Reserved   (offer accepted / purchase started)
-    //   Reserved  -> Sold       (payment confirmed)
-    //   Reserved  -> Available  (reservation cancelled, payment failed or expired)
-    // Notably NOT allowed: Available -> Sold (no reservation = no lock) and anything out of Sold.
+    //   Available -> Reserved   (a buyer reserves, or an offer is accepted)
+    //   Available -> Sold       (the seller says it sold elsewhere: Facebook, a friend...)
+    //   Reserved  -> Sold       (the seller confirms the handover)
+    //   Reserved  -> Available  (reservation cancelled or expired)
+    // Notably NOT allowed: anything out of Sold. It is a dead end.
     private static readonly Dictionary<ItemStatus, ItemStatus[]> AllowedTransitions = new()
     {
-        [ItemStatus.Available] = [ItemStatus.Reserved],
+        [ItemStatus.Available] = [ItemStatus.Reserved, ItemStatus.Sold],
         [ItemStatus.Reserved] = [ItemStatus.Sold, ItemStatus.Available],
         [ItemStatus.Sold] = []
     };

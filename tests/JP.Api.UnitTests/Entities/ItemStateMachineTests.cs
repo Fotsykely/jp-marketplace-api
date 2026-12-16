@@ -14,6 +14,7 @@ public class ItemStateMachineTests
     // [Theory] runs the same test once per [InlineData] line: one row = one case.
     [Theory]
     [InlineData(ItemStatus.Available, ItemStatus.Reserved)]
+    [InlineData(ItemStatus.Available, ItemStatus.Sold)]   // sold elsewhere, declared by the seller
     [InlineData(ItemStatus.Reserved, ItemStatus.Sold)]
     [InlineData(ItemStatus.Reserved, ItemStatus.Available)]
     public void CanTransitionTo_AllowedTransition_ReturnsTrue(ItemStatus from, ItemStatus to)
@@ -25,7 +26,6 @@ public class ItemStateMachineTests
 
     [Theory]
     [InlineData(ItemStatus.Available, ItemStatus.Available)]
-    [InlineData(ItemStatus.Available, ItemStatus.Sold)]   // no reservation = no lock
     [InlineData(ItemStatus.Reserved, ItemStatus.Reserved)]
     [InlineData(ItemStatus.Sold, ItemStatus.Available)]   // Sold is a dead end
     [InlineData(ItemStatus.Sold, ItemStatus.Reserved)]
@@ -54,12 +54,12 @@ public class ItemStateMachineTests
     [Fact]
     public void TryTransitionTo_ForbiddenTransition_ChangesNothing()
     {
-        var item = NewItem(ItemStatus.Available);
+        var item = NewItem(ItemStatus.Sold);
 
-        var result = item.TryTransitionTo(ItemStatus.Sold);
+        var result = item.TryTransitionTo(ItemStatus.Available);
 
         Assert.False(result);
-        Assert.Equal(ItemStatus.Available, item.Status);
+        Assert.Equal(ItemStatus.Sold, item.Status);
         Assert.Null(item.UpdatedAt);
     }
 }

@@ -648,15 +648,22 @@ public class OffersTests(IntegrationFixture fixture) : IntegrationTestBase(fixtu
     }
 
     [Fact]
-    public async Task MarkSold_OfAnItemThatIsNotReserved_Returns409_AndTheItemStaysAvailable()
+    public async Task MarkSold_OfAnAvailableItem_SoldElsewhere_Returns204_AndClosesThePendingOffers()
     {
-        var seller = await RegisterUserAsync();
-        var item = await CreateItemAsync(seller, await CreateCategoryAsync());
+        var seller = await RegisterUserAsync("alice");
+        var buyer = await RegisterUserAsync("bob");
+        var item = await CreateItemAsync(seller, await CreateCategoryAsync(), price: 50m);
+        var waiting = await MakeOfferAsync(buyer, item.Id, 35m);
 
         var response = await seller.Client.PostAsync($"/api/items/{item.Id}/mark-sold", null);
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal(ItemStatus.Available, await GetItemStatusAsync(item.Id));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(ItemStatus.Sold, await GetItemStatusAsync(item.Id));
+        var offers = await ReadPageAsync(await seller.Client.GetAsync($"/api/items/{item.Id}/offers"));
+        Assert.Equal(OfferStatus.Declined, offers.Items.Single(o => o.Id == waiting.Id).Status);
+        // Nobody can reserve or negotiate a sold item any more
+        Assert.Equal(HttpStatusCode.Conflict, (await ReserveAsync(buyer, item.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await PostOfferAsync(buyer, item.Id, 36m)).StatusCode);
     }
 
     [Fact]
