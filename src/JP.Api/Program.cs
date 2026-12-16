@@ -8,6 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 using JP.Api.Data;
 using JP.Api.Entities;
 using JP.Api.Services;
+using JP.Api.Services.Mailing;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -36,6 +37,14 @@ builder.Services.AddScoped<IReservationService, ReservationService>();
 // ... and a buyer cannot hold more than a few at once (see the "Reservations" section)
 builder.Services.Configure<ReservationLimitOptions>(builder.Configuration.GetSection(ReservationLimitOptions.SectionName));
 builder.Services.AddHostedService<ReservationExpiryWorker>();
+
+// E-mails: services put them in the outbox (same transaction as their change), a worker sends them over SMTP
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.SectionName));
+builder.Services.Configure<EmailOutboxOptions>(builder.Configuration.GetSection(EmailOutboxOptions.SectionName));
+builder.Services.AddScoped<IEmailOutbox, EmailOutboxService>();
+builder.Services.AddScoped<EmailOutboxProcessor>();
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddHostedService<EmailOutboxWorker>();
 
 // How many shops a user may own (see the "Shops" section of appsettings)
 builder.Services.Configure<ShopOptions>(builder.Configuration.GetSection(ShopOptions.SectionName));

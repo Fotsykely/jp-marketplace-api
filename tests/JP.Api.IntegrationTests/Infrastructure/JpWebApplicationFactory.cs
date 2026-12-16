@@ -1,5 +1,9 @@
+using JP.Api.Services.Mailing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace JP.Api.IntegrationTests.Infrastructure;
 
@@ -15,6 +19,9 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
 
     private readonly string _photoDirectory =
         Path.Combine(Path.GetTempPath(), "jp-api-tests-uploads-" + Guid.NewGuid().ToString("N"));
+
+    /// <summary>Replaces the SMTP server: tests read what the API "sent" here.</summary>
+    public FakeEmailSender EmailSender { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -32,6 +39,17 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
 
         // The expiry worker must never wake up in the middle of a test and touch our data
         builder.UseSetting("ReservationExpiry:CheckInterval", "24:00:00");
+
+        // Same for the e-mail worker: tests run the processor themselves, when they want to.
+        // A small batch and few attempts make the batch and "gives up" cases quick to arrange.
+        builder.UseSetting("EmailOutbox:PollInterval", "24:00:00");
+        builder.UseSetting("EmailOutbox:BatchSize", "3");
+        builder.UseSetting("EmailOutbox:MaxAttempts", "3");
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IEmailSender>();
+            services.AddSingleton<IEmailSender>(EmailSender);
+        });
 
         // Uploaded photos go to a temporary folder, not into the project
         builder.UseSetting("PhotoStorage:Directory", _photoDirectory);

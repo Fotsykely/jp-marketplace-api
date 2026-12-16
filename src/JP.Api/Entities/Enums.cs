@@ -42,6 +42,15 @@ public enum OfferParty
     Seller
 }
 
+/// <summary>What an e-mail is for. Stored as text, so adding a kind needs no migration.</summary>
+public enum EmailKind
+{
+    Welcome,          // account created
+    ConfirmEmail,     // link to confirm the address
+    PasswordReset,    // link to choose a new password
+    PasswordChanged   // the password was just changed
+}
+
 /// <summary>Lifecycle of a Stripe payment.</summary>
 public enum PaymentStatus
 {

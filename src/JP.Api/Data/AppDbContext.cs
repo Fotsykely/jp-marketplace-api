@@ -19,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Offer> Offers => Set<Offer>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<StripeWebhookEvent> StripeWebhookEvents => Set<StripeWebhookEvent>();
+    public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -135,6 +136,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasMaxLength(255);
             e.Property(x => x.Type).HasMaxLength(100);
+        });
+
+        b.Entity<OutboxEmail>(e =>
+        {
+            e.Property(m => m.Kind).HasConversion<string>().HasMaxLength(40);
+            e.Property(m => m.To).HasMaxLength(255);
+            e.Property(m => m.Subject).HasMaxLength(200);
+            e.Property(m => m.LastError).HasMaxLength(1000);
+
+            // The worker only looks at mails still to send: a small index on exactly those
+            e.HasIndex(m => m.NextAttemptAt).HasFilter("\"SentAt\" IS NULL");
+            // "Was a mail of this kind queued for this account recently?" (anti-spam)
+            e.HasIndex(m => new { m.UserId, m.Kind, m.CreatedAt });
+
+            // The journal outlives the account: the link is just cleared
+            e.HasOne<User>().WithMany()
+             .HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

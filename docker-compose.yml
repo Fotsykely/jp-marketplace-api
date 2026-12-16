@@ -15,5 +15,14 @@ services:
       interval: 5s
       retries: 10
 
+  # Catches every e-mail the API sends in development: nothing leaves your machine.
+  # Web interface to read them: http://localhost:8025 (the API sends to localhost:1025)
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: jp-marketplace-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   jp-marketplace-pgdata:

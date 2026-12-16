@@ -53,6 +53,7 @@ public class IntegrationFixture : IAsyncLifetime
         await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
         await connection.OpenAsync();
         await _respawner.ResetAsync(connection);
+        Factory.EmailSender.Reset();
     }
 
     public async Task DisposeAsync()
