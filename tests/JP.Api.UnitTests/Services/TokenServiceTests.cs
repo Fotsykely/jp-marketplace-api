@@ -23,7 +23,8 @@ public class TokenServiceTests
     {
         Id = Guid.NewGuid(),
         UserName = "alice",
-        Email = "alice@example.com"
+        Email = "alice@example.com",
+        SecurityStamp = "stamp-of-alice-0123456789"
     };
 
     private static TokenService NewService(JwtOptions? options = null) =>
@@ -40,6 +41,30 @@ public class TokenServiceTests
         Assert.Equal(Alice.Id.ToString(), jwt.Subject);
         Assert.Equal("alice", jwt.Claims.Single(c => c.Type == JwtRegisteredClaimNames.UniqueName).Value);
         Assert.Equal("alice@example.com", jwt.Claims.Single(c => c.Type == JwtRegisteredClaimNames.Email).Value);
+    }
+
+    [Fact]
+    public void CreateToken_CarriesAFingerprintOfTheSecurityStamp_NotTheStampItself()
+    {
+        var (token, _) = NewService().CreateToken(Alice);
+
+        var jwt = Read(token);
+        var claim = jwt.Claims.Single(c => c.Type == SecurityStampFingerprint.ClaimType).Value;
+        Assert.Equal(SecurityStampFingerprint.Of(Alice.SecurityStamp), claim);
+        // A JWT is readable by its holder: the raw stamp must not appear anywhere in it
+        Assert.DoesNotContain(Alice.SecurityStamp!, claim);
+        Assert.DoesNotContain(jwt.Claims, c => c.Value == Alice.SecurityStamp);
+    }
+
+    [Fact]
+    public void CreateToken_ForTwoStamps_GivesTwoFingerprints()
+    {
+        var other = new User { Id = Alice.Id, UserName = "alice", Email = "alice@example.com", SecurityStamp = "another-stamp" };
+
+        var first = Read(NewService().CreateToken(Alice).Token).Claims.Single(c => c.Type == SecurityStampFingerprint.ClaimType).Value;
+        var second = Read(NewService().CreateToken(other).Token).Claims.Single(c => c.Type == SecurityStampFingerprint.ClaimType).Value;
+
+        Assert.NotEqual(first, second);
     }
 
     [Fact]

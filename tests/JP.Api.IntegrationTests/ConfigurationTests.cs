@@ -20,6 +20,17 @@ public class ConfigurationTests(IntegrationFixture fixture) : IntegrationTestBas
     }
 
     [Fact]
+    public void Session_LastsSevenDays()
+    {
+        // Sessions are revocable (security stamp), so they can last a week
+        using var scope = Fixture.Factory.Services.CreateScope();
+
+        var jwt = scope.ServiceProvider.GetRequiredService<IOptions<JwtOptions>>().Value;
+
+        Assert.Equal(TimeSpan.FromDays(7), TimeSpan.FromMinutes(jwt.ExpirationMinutes));
+    }
+
+    [Fact]
     public void ReservationLimit_IsThreePerBuyer()
     {
         using var scope = Fixture.Factory.Services.CreateScope();

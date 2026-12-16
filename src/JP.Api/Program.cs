@@ -65,6 +65,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
             NameClaimType = JwtRegisteredClaimNames.UniqueName
         };
+        // Sessions last a week, so they must be revocable: check the account's security stamp on every request
+        o.Events = new JwtBearerEvents { OnTokenValidated = SessionValidation.ValidateAsync };
     });
 builder.Services.AddAuthorization();
 

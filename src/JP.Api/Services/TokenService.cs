@@ -19,7 +19,9 @@ public class TokenService(IOptions<JwtOptions> options)
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.UniqueName, user.UserName!),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email!)
+            new Claim(JwtRegisteredClaimNames.Email, user.Email!),
+            // Lets the API cut this session later (see SessionValidation): never the stamp itself
+            new Claim(SecurityStampFingerprint.ClaimType, SecurityStampFingerprint.Of(user.SecurityStamp))
         };
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwt.Key));

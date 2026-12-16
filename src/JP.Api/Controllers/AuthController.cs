@@ -65,6 +65,21 @@ public class AuthController(UserManager<User> userManager, TokenService tokenSer
         return user is null ? Unauthorized() : UserDto.From(user);
     }
 
+    // POST /api/auth/logout-all  (requires a valid token)
+    // Changing the security stamp makes every token issued before (this one included) fail
+    // SessionValidation: the account is logged out on all its devices. Logging in again gives a new token.
+    [Authorize]
+    [HttpPost("logout-all")]
+    public async Task<IActionResult> LogoutAll()
+    {
+        var id = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        var user = id is null ? null : await userManager.FindByIdAsync(id);
+        if (user is null) return Unauthorized();
+
+        var result = await userManager.UpdateSecurityStampAsync(user);
+        return result.Succeeded ? NoContent() : StatusCode(StatusCodes.Status500InternalServerError);
+    }
+
     // Shared by register and login: a fresh token plus the account details
     private AuthResponse BuildAuthResponse(User user)
     {
