@@ -8,6 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 using JP.Api.Data;
 using JP.Api.Entities;
 using JP.Api.Services;
+using JP.Api.Services.GoogleSignIn;
 using JP.Api.Services.Mailing;
 using Scalar.AspNetCore;
 
@@ -57,6 +58,11 @@ builder.Services.AddScoped<IEmailOutbox, EmailOutboxService>();
 builder.Services.AddScoped<EmailOutboxProcessor>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
+
+// "Continue with Google": the front end sends the ID token, the API checks it (see the "Google" section of appsettings)
+builder.Services.Configure<GoogleOptions>(builder.Configuration.GetSection(GoogleOptions.SectionName));
+builder.Services.AddSingleton<IGoogleIdTokenVerifier, GoogleIdTokenVerifier>();
+builder.Services.AddScoped<GoogleSignInService>();
 
 // How many shops a user may own (see the "Shops" section of appsettings)
 builder.Services.Configure<ShopOptions>(builder.Configuration.GetSection(ShopOptions.SectionName));

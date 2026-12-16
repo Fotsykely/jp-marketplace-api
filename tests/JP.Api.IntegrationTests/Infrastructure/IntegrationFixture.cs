@@ -54,6 +54,7 @@ public class IntegrationFixture : IAsyncLifetime
         await connection.OpenAsync();
         await _respawner.ResetAsync(connection);
         Factory.EmailSender.Reset();
+        Factory.GoogleVerifier.Reset();
     }
 
     public async Task DisposeAsync()

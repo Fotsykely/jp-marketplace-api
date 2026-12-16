@@ -1,3 +1,4 @@
+using JP.Api.Services.GoogleSignIn;
 using JP.Api.Services.Mailing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -23,6 +24,12 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
     /// <summary>Replaces the SMTP server: tests read what the API "sent" here.</summary>
     public FakeEmailSender EmailSender { get; } = new();
 
+    /// <summary>Replaces Google: tests choose which ID tokens "Google" accepts.</summary>
+    public FakeGoogleIdTokenVerifier GoogleVerifier { get; } = new();
+
+    /// <summary>The client id the tests configure: "Continue with Google" exists when there is one.</summary>
+    public const string GoogleClientId = "test-google-client-id.apps.googleusercontent.com";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // Not "Development": that environment would run the migrations and the demo seed against
@@ -45,10 +52,14 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
         builder.UseSetting("EmailOutbox:PollInterval", "24:00:00");
         builder.UseSetting("EmailOutbox:BatchSize", "3");
         builder.UseSetting("EmailOutbox:MaxAttempts", "3");
+        // "Continue with Google" is switched on, with a fake instead of the real check of the ID token
+        builder.UseSetting("Google:ClientId", GoogleClientId);
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<IEmailSender>(EmailSender);
+            services.RemoveAll<IGoogleIdTokenVerifier>();
+            services.AddSingleton<IGoogleIdTokenVerifier>(GoogleVerifier);
         });
 
         // Uploaded photos go to a temporary folder, not into the project

@@ -7,7 +7,9 @@ using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.Services;
+using JP.Api.Services.GoogleSignIn;
 using JP.Api.Services.Mailing;
+using Microsoft.Extensions.Options;
 
 namespace JP.Api.Controllers;
 
@@ -18,7 +20,9 @@ public class AuthController(
     TokenService tokenService,
     AppDbContext db,
     IEmailOutbox outbox,
-    AccountLinks links) : ControllerBase
+    AccountLinks links,
+    GoogleSignInService googleSignIn,
+    IOptions<GoogleOptions> google) : ControllerBase
 {
     // POST /api/auth/register
     // Creates the account, queues the welcome mail (with the link that confirms the address) and logs in.
@@ -69,6 +73,41 @@ public class AuthController(
             return Unauthorized(new ProblemDetails { Title = "Identifiants invalides." });
 
         return BuildAuthResponse(user);
+    }
+
+    // POST /api/auth/google   { "idToken": "...", "userName": "...", "city": "..." }
+    // "Continue with Google". The front end did the OAuth dance with Google and sends the ID token it received;
+    // WE check it (signature, audience, expiry): the front end is never trusted about who the person is.
+    //   200 known person (Google already linked, or an account with the same address got linked)
+    //   201 new account created (needs userName)
+    //   409 username_required (+ suggestedUserName): a new person who has not chosen a user name yet
+    //   401 invalid token / address not verified by Google, 400 refused user name, 404 when Google is not configured
+    [HttpPost("google")]
+    public async Task<ActionResult<AuthResponse>> SignInWithGoogle(GoogleLoginRequest req, CancellationToken ct)
+    {
+        if (!google.Value.IsConfigured) return NotFound();
+
+        var result = await googleSignIn.SignInAsync(req.IdToken, req.UserName, req.City, ct);
+        switch (result)
+        {
+            case GoogleSignInResult.SignedIn signedIn:
+                var response = BuildAuthResponse(signedIn.User);
+                return signedIn.Created ? StatusCode(StatusCodes.Status201Created, response) : response;
+
+            case GoogleSignInResult.UserNameRequired required:
+                var problem = new ProblemDetails { Title = "Choisissez un pseudo pour finir de créer votre compte." };
+                problem.Extensions["code"] = "username_required";
+                problem.Extensions["suggestedUserName"] = required.Suggested;
+                return Conflict(problem);
+
+            case GoogleSignInResult.Refused refused:
+                foreach (var error in refused.Errors)
+                    ModelState.AddModelError(error.Code, error.Description);
+                return ValidationProblem(ModelState);
+
+            default:
+                return Unauthorized(new ProblemDetails { Title = "Connexion avec Google impossible." });
+        }
     }
 
     // GET /api/auth/me  (requires a valid token)

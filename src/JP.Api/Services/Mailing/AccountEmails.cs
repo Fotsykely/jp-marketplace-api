@@ -24,6 +24,19 @@ public static class AccountEmails
             new EmailAction("Confirmer mon adresse", confirmLink),
             "Tu n'as pas créé de compte ? Ignore ce message : sans confirmation, il ne se passera rien."));
 
+    /// <summary>The welcome mail of an account created with Google: the address is already confirmed, so no link to confirm.</summary>
+    public static EmailContent WelcomeConfirmed(string userName, string homeLink) =>
+        EmailRenderer.Render(new EmailTemplate(
+            "Bienvenue sur JP Marketplace",
+            "Bienvenue !",
+            [
+                $"Bonjour {userName},",
+                "Ton compte est créé avec ton compte Google, et ton adresse e-mail est déjà confirmée : tu peux publier, faire des offres et réserver.",
+                "Tu n'as pas de mot de passe sur JP Marketplace. Si tu veux en choisir un, utilise « Mot de passe oublié ? » sur la page de connexion."
+            ],
+            new EmailAction("Parcourir les annonces", homeLink),
+            "Tu n'as pas créé de compte ? Réponds-nous : on fermera ce compte."));
+
     public static EmailContent ConfirmEmail(string userName, string confirmLink) =>
         EmailRenderer.Render(new EmailTemplate(
             "Confirme ton adresse e-mail",

@@ -53,6 +53,19 @@ public class AccountEmailsTests
     }
 
     [Fact]
+    public void WelcomeConfirmed_HasNoConfirmationLink_AndExplainsThereIsNoPassword()
+    {
+        var mail = AccountEmails.WelcomeConfirmed("jean", "https://jp.test");
+
+        Assert.Equal("Bienvenue sur JP Marketplace", mail.Subject);
+        Assert.Contains("jean", mail.Text);
+        Assert.Contains("déjà confirmée", mail.Text);
+        Assert.Contains("Mot de passe oublié", mail.Text);
+        Assert.DoesNotContain("confirmer-email", mail.Text);
+        Assert.Contains("https://jp.test", mail.Text); // the button goes to the site
+    }
+
+    [Fact]
     public void ConfirmEmail_HasItsOwnSubject_AndTheLink()
     {
         var mail = AccountEmails.ConfirmEmail("alice", ConfirmLink);

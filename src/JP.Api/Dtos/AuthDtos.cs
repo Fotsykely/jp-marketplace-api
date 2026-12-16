@@ -19,6 +19,16 @@ public record ForgotPasswordRequest([Required, EmailAddress, StringLength(255)] 
 /// <summary>The values of the link in the mail: the account id and the token, exactly as they were put in it.</summary>
 public record ResetPasswordRequest(Guid UserId, [Required] string Token, [Required] string NewPassword);
 
+/// <summary>
+/// "Continue with Google". <c>IdToken</c> is what Google gave the front end. A person we do not know yet must
+/// choose a user name (and may give a city): the first answer is 409 username_required with a suggestion,
+/// then the front end sends the same token again with the chosen <c>UserName</c>.
+/// </summary>
+public record GoogleLoginRequest(
+    [Required] string IdToken,
+    [StringLength(50, MinimumLength = 3)] string? UserName,
+    [StringLength(100)] string? City);
+
 /// <summary>The two values of the link in the confirmation mail.</summary>
 public record ConfirmEmailRequest(Guid UserId, [Required] string Token);
 
