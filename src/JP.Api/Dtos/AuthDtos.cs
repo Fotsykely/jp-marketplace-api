@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using JP.Api.Entities;
 
 namespace JP.Api.Dtos;
 
@@ -16,4 +17,8 @@ public record LoginRequest(
 public record AuthResponse(string AccessToken, DateTime ExpiresAt, UserDto User);
 
 /// <summary>What we return about an account. Never the password or its hash.</summary>
-public record UserDto(Guid Id, string UserName, string Email, string? City);
+public record UserDto(
+    Guid Id, string UserName, string Email, string? City, string? PhoneNumber, bool PhoneIsWhatsApp)
+{
+    public static UserDto From(User u) => new(u.Id, u.UserName!, u.Email!, u.City, u.PhoneNumber, u.PhoneIsWhatsApp);
+}

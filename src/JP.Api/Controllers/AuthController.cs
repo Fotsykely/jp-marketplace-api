@@ -62,15 +62,13 @@ public class AuthController(UserManager<User> userManager, TokenService tokenSer
         // "sub" is the user id we put in the token (see TokenService)
         var id = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
         var user = id is null ? null : await userManager.FindByIdAsync(id);
-        return user is null ? Unauthorized() : ToDto(user);
+        return user is null ? Unauthorized() : UserDto.From(user);
     }
 
     // Shared by register and login: a fresh token plus the account details
     private AuthResponse BuildAuthResponse(User user)
     {
         var (token, expiresAt) = tokenService.CreateToken(user);
-        return new AuthResponse(token, expiresAt, ToDto(user));
+        return new AuthResponse(token, expiresAt, UserDto.From(user));
     }
-
-    private static UserDto ToDto(User u) => new(u.Id, u.UserName!, u.Email!, u.City);
 }

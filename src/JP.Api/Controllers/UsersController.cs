@@ -31,6 +31,28 @@ public class UsersController(AppDbContext db, IShopService shops) : ApiControlle
         return profile is null ? NotFound() : profile;
     }
 
+    // PUT /api/users/me/contact   { "phoneNumber": "034 12 345 67", "isWhatsApp": true }
+    // The number is private: only the other party of an active reservation ever sees it.
+    // It cannot be removed, so that a reservation always has a way to reach both people.
+    [Authorize]
+    [HttpPut("me/contact")]
+    public async Task<ActionResult<UserDto>> UpdateMyContact(UpdateContactRequest request, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        // The pattern accepts "()()()": also require a number a phone could really have
+        if (PhoneNumbers.ToInternational(request.PhoneNumber) is null)
+            return InvalidField("phoneNumber", "Numéro invalide.");
+
+        var user = await db.Users.FindAsync([userId], ct);
+        if (user is null) return Unauthorized();
+
+        user.PhoneNumber = request.PhoneNumber.Trim();
+        user.PhoneIsWhatsApp = request.IsWhatsApp;
+        await db.SaveChangesAsync(ct);
+        return UserDto.From(user);
+    }
+
     // GET /api/users/me/shops   (all my shops, any status, with the limit and how many I use)
     [Authorize]
     [HttpGet("me/shops")]

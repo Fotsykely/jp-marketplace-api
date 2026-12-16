@@ -10,6 +10,11 @@ namespace JP.Api.Entities;
 public class User : IdentityUser<Guid>
 {
     public string? City { get; set; }
+
+    // The phone number itself is IdentityUser.PhoneNumber. It is private: it is only shown to the
+    // other party of an active reservation (GET /api/items/{id}/contact), never in a public DTO.
+    /// <summary>Whether the phone number can be reached on WhatsApp.</summary>
+    public bool PhoneIsWhatsApp { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<Item> Items { get; set; } = [];

@@ -35,8 +35,15 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    /// <summary>Registers a new user through the API and returns a client that sends their token.</summary>
-    protected async Task<TestUser> RegisterUserAsync(string? userName = null)
+    /// <summary>The phone number every test user gets unless told otherwise (a phone is needed to reserve or negotiate).</summary>
+    protected const string TestPhone = "034 12 345 67";
+
+    /// <summary>
+    /// Registers a new user through the API and returns a client that sends their token.
+    /// They also give a phone number, like a real user must before reserving or negotiating;
+    /// pass <c>withPhone: false</c> to test what happens without one.
+    /// </summary>
+    protected async Task<TestUser> RegisterUserAsync(string? userName = null, bool withPhone = true)
     {
         userName ??= $"user{++_userCounter}";
         var client = CreateClient();
@@ -47,6 +54,9 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
 
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        if (withPhone)
+            (await client.PutAsJsonAsync("/api/users/me/contact", new UpdateContactRequest(TestPhone), Json))
+                .EnsureSuccessStatusCode();
         return new TestUser(auth.User.Id, userName, client);
     }
 

@@ -38,6 +38,17 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             : ToError(result.Error.Value);
     }
 
+    // GET /api/items/{itemId}/contact   (the seller and the buyer of an active reservation only)
+    // The OTHER person's phone, to arrange the handover. 403 for anyone else, 409 when nothing is reserved.
+    [HttpGet("api/items/{itemId:guid}/contact")]
+    public async Task<ActionResult<ContactDto>> GetContact(Guid itemId, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        var result = await offers.GetContactAsync(itemId, userId, ct);
+        return result.Error is null ? result.Value! : ToError(result.Error.Value);
+    }
+
     // GET /api/items/{itemId}/offers   (seller only: offers received on this listing)
     [HttpGet("api/items/{itemId:guid}/offers")]
     public async Task<ActionResult<PagedResult<OfferDto>>> ListForItem(
@@ -101,6 +112,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         OfferError.NotFound => NotFound(),
         OfferError.NotSeller => Forbid(),
         OfferError.NotYourTurn => Forbid(),
+        OfferError.NotInvolved => Forbid(),
         OfferError.AmountTooHigh =>
             InvalidField("amount", "L'offre doit être inférieure au prix de l'article."),
         OfferError.CounterTooLow =>
@@ -117,6 +129,13 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             Conflict(Message("Vous avez déjà une offre en attente sur cet article.")),
         OfferError.AlreadyAnswered =>
             Conflict(Message("Cette offre a déjà reçu une réponse.")),
+        // "code" lets the front end tell this refusal apart and send the user to the phone form
+        OfferError.PhoneRequired =>
+            Conflict(Message("Ajoutez votre numéro de téléphone pour continuer : il sera communiqué à l'autre personne une fois l'article réservé.", "phone_required")),
+        OfferError.OtherPartyPhoneMissing =>
+            Conflict(Message("L'autre personne n'a pas encore renseigné son numéro de téléphone : impossible de continuer pour le moment.", "other_phone_missing")),
+        OfferError.NotReserved =>
+            Conflict(Message("Les coordonnées ne sont visibles que pendant qu'un article est réservé.")),
         OfferError.TooManyReservations =>
             Conflict(Message("Vous avez déjà le maximum de réservations en cours. Annulez-en une, ou attendez la remise, pour en faire une nouvelle.")),
         OfferError.BuyerTooManyReservations =>
@@ -124,5 +143,10 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         _ => StatusCode(StatusCodes.Status500InternalServerError)
     };
 
-    private static ProblemDetails Message(string title) => new() { Title = title };
+    private static ProblemDetails Message(string title, string? code = null)
+    {
+        var problem = new ProblemDetails { Title = title };
+        if (code is not null) problem.Extensions["code"] = code;
+        return problem;
+    }
 }

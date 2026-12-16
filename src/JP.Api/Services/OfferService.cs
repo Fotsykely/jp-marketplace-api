@@ -21,6 +21,10 @@ public enum OfferError
     CounterTooHigh,   // a buyer's answer to a counter-offer must be below the seller's price
     AlreadyPending,   // this buyer already has a pending offer on the item
     AlreadyAnswered,  // the offer is no longer pending
+    PhoneRequired,            // the person acting has not given a phone number yet
+    OtherPartyPhoneMissing,   // the other person has none: the handover could not be arranged
+    NotInvolved,              // only the seller and the buyer of the reservation may do this
+    NotReserved,              // there is no active reservation on this item
     TooManyReservations,      // the buyer who asks already holds the maximum number of reservations
     BuyerTooManyReservations  // the seller tries to accept an offer from a buyer who holds the maximum
 }
@@ -35,6 +39,9 @@ public readonly record struct OfferOutcome<T>(T? Value, OfferError? Error)
 public interface IOfferService
 {
     Task<OfferOutcome<OfferDto>> CreateAsync(Guid itemId, Guid buyerId, decimal amount, CancellationToken ct);
+
+    /// <summary>The OTHER person's phone, for the seller and the buyer of an active reservation only.</summary>
+    Task<OfferOutcome<ContactDto>> GetContactAsync(Guid itemId, Guid userId, CancellationToken ct);
 
     /// <summary>"Réserver": the buyer takes the item at the asking price, no seller approval needed.</summary>
     Task<OfferOutcome<OfferDto>> ReserveAsync(Guid itemId, Guid buyerId, CancellationToken ct);
@@ -67,6 +74,9 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         // Offers already made and reservations in progress are left alone; only new offers are refused
         if (item.ShopStatus != ShopStatus.Active) return OfferError.ShopPaused;
         if (amount >= item.Price) return OfferError.AmountTooHigh;
+        // Only the buyer's own number is needed now: the seller must have one to answer
+        if (await CheckPhonesAsync(buyerId, item.SellerId, requireOther: false, ct) is OfferError phoneError)
+            return phoneError;
         if (await db.Offers.AnyAsync(o => o.ItemId == itemId && o.BuyerId == buyerId
                                           && o.Status == OfferStatus.Pending, ct))
             return OfferError.AlreadyPending;
@@ -106,6 +116,9 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (item.SellerId == buyerId) return OfferError.OwnItem;
         if (item.Status != ItemStatus.Available) return OfferError.ItemUnavailable;
         if (item.ShopStatus != ShopStatus.Active) return OfferError.ShopPaused;
+        // Nobody answers a reservation, so both numbers must already be there for the handover
+        if (await CheckPhonesAsync(buyerId, item.SellerId, requireOther: true, ct) is OfferError phoneError)
+            return phoneError;
 
         var reserved = await ReserveItemAsync(itemId, buyerId, item.Price, pendingOfferId: null, ct);
         if (reserved.Error is OfferError error) return error;
@@ -121,6 +134,8 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (offer is null) return OfferError.NotFound;
         if (offer.ResponderId != userId) return OfferError.NotYourTurn;
         if (offer.Status != OfferStatus.Pending) return OfferError.AlreadyAnswered;
+        if (await CheckPhonesAsync(userId, offer.ProposerId, requireOther: true, ct) is OfferError phoneError)
+            return phoneError;
 
         var reserved = await ReserveItemAsync(offer.ItemId, offer.BuyerId, offer.Amount, offerId, ct);
         if (reserved.Error is OfferError error)
@@ -234,6 +249,8 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (offer.ItemStatus != ItemStatus.Available) return OfferError.ItemUnavailable;
         // A counter-offer is a new proposal: a paused shop takes none, like it takes no new offers
         if (offer.ShopStatus != ShopStatus.Active) return OfferError.ShopPaused;
+        if (await CheckPhonesAsync(userId, offer.ProposerId, requireOther: true, ct) is OfferError phoneError)
+            return phoneError;
         if (amount >= offer.ItemPrice) return OfferError.AmountTooHigh;
 
         var sellerCounters = userId == offer.SellerId;
@@ -269,6 +286,8 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
     {
         /// <summary>The party who did NOT propose the price: the only one who can accept, decline or counter it.</summary>
         public Guid ResponderId => ProposedBy == OfferParty.Buyer ? SellerId : BuyerId;
+
+        public Guid ProposerId => ProposedBy == OfferParty.Buyer ? BuyerId : SellerId;
     }
 
     private Task<AnswerContext?> FindForAnswerAsync(Guid offerId, CancellationToken ct) =>
@@ -278,6 +297,51 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
                 o.ItemId, o.BuyerId, o.Item.SellerId, o.Amount, o.Status, o.ProposedBy,
                 o.Item.Price, o.Item.Status, o.Item.Shop.Status))
             .FirstOrDefaultAsync(ct);
+
+    public async Task<OfferOutcome<ContactDto>> GetContactAsync(Guid itemId, Guid userId, CancellationToken ct)
+    {
+        var item = await db.Items.AsNoTracking()
+            .Where(i => i.Id == itemId)
+            .Select(i => new { i.SellerId, i.Status })
+            .FirstOrDefaultAsync(ct);
+        if (item is null) return OfferError.NotFound;
+
+        var buyerId = await db.Offers.AsNoTracking()
+            .Where(o => o.ItemId == itemId && o.Status == OfferStatus.Accepted)
+            .Select(o => (Guid?)o.BuyerId)
+            .FirstOrDefaultAsync(ct);
+
+        var isSeller = item.SellerId == userId;
+        var isBuyer = buyerId == userId;
+        if (!isSeller && !isBuyer) return OfferError.NotInvolved;
+        // The numbers are shared for the handover only: not before a reservation, not after it ended
+        if (item.Status != ItemStatus.Reserved || buyerId is null) return OfferError.NotReserved;
+
+        var otherId = isSeller ? buyerId.Value : item.SellerId;
+        var other = await db.Users.AsNoTracking()
+            .Where(u => u.Id == otherId)
+            .Select(u => new { u.UserName, u.PhoneNumber, u.PhoneIsWhatsApp })
+            .FirstAsync(ct);
+        var international = PhoneNumbers.ToInternational(other.PhoneNumber);
+        if (other.PhoneNumber is null || international is null) return OfferError.OtherPartyPhoneMissing;
+
+        return new ContactDto(otherId, other.UserName!, other.PhoneNumber, international, other.PhoneIsWhatsApp);
+    }
+
+    /// <summary>
+    /// A reservation ends with the two people arranging the handover by phone, so the person acting
+    /// must have given a number, and (when <paramref name="requireOther"/>) so must the other one.
+    /// </summary>
+    private async Task<OfferError?> CheckPhonesAsync(Guid actorId, Guid otherId, bool requireOther, CancellationToken ct)
+    {
+        var withPhone = await db.Users.AsNoTracking()
+            .Where(u => (u.Id == actorId || u.Id == otherId) && u.PhoneNumber != null && u.PhoneNumber != "")
+            .Select(u => u.Id)
+            .ToListAsync(ct);
+        if (!withPhone.Contains(actorId)) return OfferError.PhoneRequired;
+        if (requireOther && !withPhone.Contains(otherId)) return OfferError.OtherPartyPhoneMissing;
+        return null;
+    }
 
     private Task<OfferDto> GetDtoAsync(Guid id, CancellationToken ct) =>
         db.Offers.AsNoTracking().Where(o => o.Id == id).Select(ToDto).FirstAsync(ct);
