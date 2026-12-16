@@ -43,7 +43,8 @@ public class DashboardTests(IntegrationFixture fixture) : IntegrationTestBase(fi
         var received = await GetPageAsync<OfferDto>(alice, "/api/users/me/received-offers");
 
         Assert.Equal(2, received.TotalCount);
-        Assert.Equal([onFirst.Id, onSecond.Id], received.Items.Select(o => o.ItemId).Order());
+        // Same two items, whatever the order: the ids are random Guids, so sort both sides the same way
+        Assert.Equal(new[] { onFirst.Id, onSecond.Id }.Order(), received.Items.Select(o => o.ItemId).Order());
         var offer = received.Items.Single(o => o.ItemId == onFirst.Id);
         Assert.Equal("bob", offer.BuyerUserName);
         Assert.Equal("alice", offer.SellerUserName);
