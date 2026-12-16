@@ -37,6 +37,39 @@ public class AccountEmailsTests
         Assert.Contains("https://jp.test/mot-de-passe-oublie", mail.Text);
     }
 
+    private const string ConfirmLink = "https://jp.test/confirmer-email?uid=1&token=abc";
+
+    [Fact]
+    public void Welcome_GreetsByName_ExplainsWhyToConfirm_AndCarriesTheLink()
+    {
+        var mail = AccountEmails.Welcome("alice", ConfirmLink);
+
+        Assert.Equal("Bienvenue sur JP Marketplace", mail.Subject);
+        Assert.Contains("alice", mail.Text);
+        Assert.Contains(ConfirmLink, mail.Text);
+        Assert.Contains("3 jours", mail.Text); // quoted from EmailConfirmationLifespan
+        Assert.Contains("publier un article", mail.Text);
+        Assert.Contains("Confirmer mon adresse", mail.Html);
+    }
+
+    [Fact]
+    public void ConfirmEmail_HasItsOwnSubject_AndTheLink()
+    {
+        var mail = AccountEmails.ConfirmEmail("alice", ConfirmLink);
+
+        Assert.Equal("Confirme ton adresse e-mail", mail.Subject);
+        Assert.Contains(ConfirmLink, mail.Text);
+        Assert.Contains("3 jours", mail.Text);
+    }
+
+    [Fact]
+    public void Welcome_EncodesAUserNameThatLooksLikeMarkup()
+    {
+        var mail = AccountEmails.Welcome("<img src=x onerror=alert(1)>", ConfirmLink);
+
+        Assert.DoesNotContain("<img", mail.Html);
+    }
+
     [Fact]
     public void Lifespans_AreWhatTheSiteAnnounces()
     {

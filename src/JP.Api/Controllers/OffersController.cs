@@ -140,6 +140,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
             Conflict(Message("Vous avez déjà une offre en attente sur cet article.")),
         OfferError.AlreadyAnswered =>
             Conflict(Message("Cette offre a déjà reçu une réponse.")),
+        OfferError.EmailNotConfirmed => EmailNotConfirmed(),
         // "code" lets the front end tell this refusal apart and send the user to the phone form
         OfferError.PhoneRequired =>
             Conflict(Message("Ajoutez votre numéro de téléphone pour continuer : il sera communiqué à l'autre personne une fois l'article réservé.", "phone_required")),

@@ -21,14 +21,17 @@ public static class SeedData
         var baskets = new Category { Name = "Baskets", Slug = "hommes-baskets", Parent = hommes };
         db.Categories.AddRange(femmes, hommes, robes, vestes, baskets);
 
-        // Demo phone numbers, so the two demo users can reserve from each other right away
+        // Demo phone numbers and confirmed addresses (no mail can reach @jp-marketplace.dev), so the two demo users
+        // can reserve from each other right away
         var alice = new User
         {
-            UserName = "alice", Email = "alice@jp-marketplace.dev", City = "Antananarivo", PhoneNumber = "034 12 345 67"
+            UserName = "alice", Email = "alice@jp-marketplace.dev", EmailConfirmed = true,
+            City = "Antananarivo", PhoneNumber = "034 12 345 67"
         };
         var bob = new User
         {
-            UserName = "bob", Email = "bob@jp-marketplace.dev", City = "Toamasina", PhoneNumber = "033 98 765 43"
+            UserName = "bob", Email = "bob@jp-marketplace.dev", EmailConfirmed = true,
+            City = "Toamasina", PhoneNumber = "033 98 765 43"
         };
         // CreateAsync hashes the password and saves the user right away
         await userManager.CreateAsync(alice, DemoPassword);

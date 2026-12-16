@@ -215,7 +215,7 @@ public class PasswordResetTests(IntegrationFixture fixture) : IntegrationTestBas
     [Fact]
     public async Task Reset_ConfirmsTheEmailAddress()
     {
-        await RegisterUserAsync("alice");
+        await RegisterUserAsync("alice", withConfirmedEmail: false);
         Assert.False(await WithDbAsync(db => Task.FromResult(db.Users.Single().EmailConfirmed)));
         await ForgotAsync("alice@example.com");
         var (_, userId, token) = await LatestResetLinkAsync();

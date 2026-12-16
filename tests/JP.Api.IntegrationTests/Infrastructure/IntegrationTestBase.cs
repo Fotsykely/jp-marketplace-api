@@ -40,10 +40,14 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
 
     /// <summary>
     /// Registers a new user through the API and returns a client that sends their token.
-    /// They also give a phone number, like a real user must before reserving or negotiating;
-    /// pass <c>withPhone: false</c> to test what happens without one.
+    /// They also give a phone number and have a confirmed e-mail address, like a real user must before
+    /// reserving or negotiating; pass <c>withPhone: false</c> or <c>withConfirmedEmail: false</c> to test
+    /// what happens without.
+    /// The welcome mail that registering queues is removed: it is noise for the tests that count mails, and
+    /// the tests about it register through the API themselves.
     /// </summary>
-    protected async Task<TestUser> RegisterUserAsync(string? userName = null, bool withPhone = true)
+    protected async Task<TestUser> RegisterUserAsync(
+        string? userName = null, bool withPhone = true, bool withConfirmedEmail = true)
     {
         userName ??= $"user{++_userCounter}";
         var client = CreateClient();
@@ -54,6 +58,16 @@ public abstract class IntegrationTestBase(IntegrationFixture fixture) : IAsyncLi
 
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        await WithDbAsync(async db =>
+        {
+            await db.OutboxEmails.Where(m => m.UserId == auth.User.Id).ExecuteDeleteAsync();
+            // Written straight in the column, like Identity's ConfirmEmail does: the security stamp stays the same
+            if (withConfirmedEmail)
+                await db.Users.Where(u => u.Id == auth.User.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailConfirmed, true));
+        });
+
         if (withPhone)
             (await client.PutAsJsonAsync("/api/users/me/contact", new UpdateContactRequest(TestPhone), Json))
                 .EnsureSuccessStatusCode();

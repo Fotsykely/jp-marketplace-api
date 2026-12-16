@@ -81,6 +81,10 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         // The seller is the logged-in user: "sub" claim of the token, never the request body
         if (CurrentUserId is not Guid sellerId) return Unauthorized();
 
+        // Selling needs a reachable person: the address must be confirmed first
+        if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == sellerId && u.EmailConfirmed))
+            return EmailNotConfirmed();
+
         if (!await db.Categories.AnyAsync(c => c.Id == req.CategoryId))
             return InvalidField(nameof(req.CategoryId), "Catégorie inconnue");
 

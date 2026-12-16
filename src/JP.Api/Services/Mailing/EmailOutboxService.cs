@@ -19,6 +19,9 @@ public interface IEmailOutbox
 
     /// <summary>Was a mail of this kind queued for this account within this delay? Used to stop a link from being requested in a loop.</summary>
     Task<bool> QueuedRecentlyAsync(Guid userId, EmailKind kind, TimeSpan within, CancellationToken ct);
+
+    /// <summary>Same question for several kinds at once (the welcome mail and a re-sent confirmation carry the same link).</summary>
+    Task<bool> QueuedRecentlyAsync(Guid userId, IReadOnlyCollection<EmailKind> kinds, TimeSpan within, CancellationToken ct);
 }
 
 public class EmailOutboxService(AppDbContext db) : IEmailOutbox
@@ -34,10 +37,13 @@ public class EmailOutboxService(AppDbContext db) : IEmailOutbox
             TextBody = content.Text
         });
 
-    public Task<bool> QueuedRecentlyAsync(Guid userId, EmailKind kind, TimeSpan within, CancellationToken ct)
+    public Task<bool> QueuedRecentlyAsync(Guid userId, EmailKind kind, TimeSpan within, CancellationToken ct) =>
+        QueuedRecentlyAsync(userId, [kind], within, ct);
+
+    public Task<bool> QueuedRecentlyAsync(Guid userId, IReadOnlyCollection<EmailKind> kinds, TimeSpan within, CancellationToken ct)
     {
         var since = DateTime.UtcNow - within;
         return db.OutboxEmails.AsNoTracking()
-            .AnyAsync(m => m.UserId == userId && m.Kind == kind && m.CreatedAt >= since, ct);
+            .AnyAsync(m => m.UserId == userId && kinds.Contains(m.Kind) && m.CreatedAt >= since, ct);
     }
 }

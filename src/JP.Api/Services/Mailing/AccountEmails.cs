@@ -12,6 +12,29 @@ public static class AccountEmails
     /// <summary>Nobody gets two mails of the same kind for their account within this delay (anti-spam).</summary>
     public static readonly TimeSpan ResendDelay = TimeSpan.FromMinutes(2);
 
+    public static EmailContent Welcome(string userName, string confirmLink) =>
+        EmailRenderer.Render(new EmailTemplate(
+            "Bienvenue sur JP Marketplace",
+            "Bienvenue !",
+            [
+                $"Bonjour {userName},",
+                "Ton compte est créé : tu peux déjà parcourir les annonces. Pour publier un article, faire une offre ou réserver, confirme d'abord que cette adresse e-mail est bien la tienne.",
+                $"Le lien est valable {Duration(EmailConfirmationLifespan)}."
+            ],
+            new EmailAction("Confirmer mon adresse", confirmLink),
+            "Tu n'as pas créé de compte ? Ignore ce message : sans confirmation, il ne se passera rien."));
+
+    public static EmailContent ConfirmEmail(string userName, string confirmLink) =>
+        EmailRenderer.Render(new EmailTemplate(
+            "Confirme ton adresse e-mail",
+            "Confirme ton adresse",
+            [
+                $"Bonjour {userName},",
+                $"Clique sur le bouton ci-dessous pour confirmer ton adresse e-mail. Le lien est valable {Duration(EmailConfirmationLifespan)}."
+            ],
+            new EmailAction("Confirmer mon adresse", confirmLink),
+            "Tu n'as rien demandé ? Ignore ce message."));
+
     public static EmailContent PasswordReset(string userName, string link) =>
         EmailRenderer.Render(new EmailTemplate(
             "Réinitialise ton mot de passe",

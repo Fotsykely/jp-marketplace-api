@@ -21,8 +21,10 @@ public class AuthController(
     AccountLinks links) : ControllerBase
 {
     // POST /api/auth/register
+    // Creates the account, queues the welcome mail (with the link that confirms the address) and logs in.
+    // The account and the mail are saved together: no account without its mail, no mail without its account.
     [HttpPost("register")]
-    public async Task<ActionResult<AuthResponse>> Register(RegisterRequest req)
+    public async Task<ActionResult<AuthResponse>> Register(RegisterRequest req, CancellationToken ct)
     {
         var user = new User
         {
@@ -30,6 +32,8 @@ public class AuthController(
             Email = req.Email.Trim(),
             City = req.City
         };
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         // Hashes the password, checks the rules (length, unique email...) and saves
         var result = await userManager.CreateAsync(user, req.Password);
@@ -41,6 +45,12 @@ public class AuthController(
                 ModelState.AddModelError(error.Code, error.Description);
             return ValidationProblem(ModelState);
         }
+
+        var token = await userManager.GenerateEmailConfirmationTokenAsync(user);
+        outbox.Enqueue(user.Id, EmailKind.Welcome, user.Email!,
+            AccountEmails.Welcome(user.UserName!, links.ConfirmEmail(user.Id, token)));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return StatusCode(StatusCodes.Status201Created, BuildAuthResponse(user));
     }
@@ -122,6 +132,49 @@ public class AuthController(
             AccountEmails.PasswordChanged(user.UserName!, links.ForgotPasswordPage()));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        return NoContent();
+    }
+
+    // POST /api/auth/confirm-email   { "userId": "...", "token": "..." }
+    // The two values of the link in the welcome mail. Needs no login: the link is the proof, and people often
+    // open it on their phone. Confirming an address does NOT change the security stamp, so sessions stay open.
+    // Answering 204 for an address that is already confirmed makes a second click (or an old mail) harmless.
+    [HttpPost("confirm-email")]
+    public async Task<IActionResult> ConfirmEmail(ConfirmEmailRequest req)
+    {
+        var user = await userManager.FindByIdAsync(req.UserId.ToString());
+        if (user is null) return InvalidLink();
+        if (user.EmailConfirmed) return NoContent();
+        if (!AccountLinks.TryDecodeToken(req.Token, out var token)) return InvalidLink();
+
+        var result = await userManager.ConfirmEmailAsync(user, token);
+        return result.Succeeded ? NoContent() : InvalidLink();
+    }
+
+    // POST /api/auth/resend-confirmation  (requires a valid token)
+    // A new mail with a fresh link, for someone who lost the first one. At most one every 2 minutes
+    // (the welcome mail counts): 429 with Retry-After otherwise. Nothing to do when already confirmed.
+    [Authorize]
+    [HttpPost("resend-confirmation")]
+    public async Task<IActionResult> ResendConfirmation(CancellationToken ct)
+    {
+        var id = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        var user = id is null ? null : await userManager.FindByIdAsync(id);
+        if (user is null) return Unauthorized();
+        if (user.EmailConfirmed) return NoContent();
+
+        if (await outbox.QueuedRecentlyAsync(user.Id, [EmailKind.Welcome, EmailKind.ConfirmEmail], AccountEmails.ResendDelay, ct))
+        {
+            Response.Headers.RetryAfter = ((int)AccountEmails.ResendDelay.TotalSeconds).ToString();
+            return Problem(
+                title: "Un e-mail vient d'être envoyé. Patientez quelques minutes avant d'en demander un autre.",
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+
+        var token = await userManager.GenerateEmailConfirmationTokenAsync(user);
+        outbox.Enqueue(user.Id, EmailKind.ConfirmEmail, user.Email!,
+            AccountEmails.ConfirmEmail(user.UserName!, links.ConfirmEmail(user.Id, token)));
+        await db.SaveChangesAsync(ct);
         return NoContent();
     }
 

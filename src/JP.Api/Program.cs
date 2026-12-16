@@ -23,13 +23,17 @@ builder.Services.AddIdentityCore<User>(o =>
     {
         o.User.RequireUniqueEmail = true;
         o.Password.RequiredLength = 8;
+        // The confirmation link has its own provider, so it can last longer than a password reset link
+        o.Tokens.EmailConfirmationTokenProvider = EmailConfirmationTokenProviderOptions.ProviderName;
     })
     .AddEntityFrameworkStores<AppDbContext>()
-    // Generates and checks the one-time tokens of the links in mails (password reset)
-    .AddDefaultTokenProviders();
+    // Generates and checks the one-time tokens of the links in mails (password reset, e-mail confirmation)
+    .AddDefaultTokenProviders()
+    .AddTokenProvider<EmailConfirmationTokenProvider<User>>(EmailConfirmationTokenProviderOptions.ProviderName);
 
-// A reset link works for one hour (the mail says so, from the same value)
+// Lifespans of the links (the mails quote the same values): reset 1 hour, confirmation 3 days
 builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = AccountEmails.PasswordResetLifespan);
+builder.Services.Configure<EmailConfirmationTokenProviderOptions>(o => o.TokenLifespan = AccountEmails.EmailConfirmationLifespan);
 
 // JWT: read the "Jwt" settings, then tell ASP.NET how to validate incoming tokens
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));

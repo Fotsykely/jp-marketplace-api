@@ -135,4 +135,22 @@ public class EmailOutboxServiceTests(IntegrationFixture fixture) : IntegrationTe
 
         Assert.True(await QueuedRecentlyAsync(alice.Id, EmailKind.PasswordReset, TimeSpan.FromMinutes(2)));
     }
+
+    [Fact]
+    public async Task QueuedRecently_WithSeveralKinds_IsTrueWhenAnyOfThemMatches()
+    {
+        // The welcome mail and a re-sent confirmation carry the same link: one blocks the other
+        var alice = await RegisterUserAsync("alice");
+        await AddQueuedAsync(alice.Id, EmailKind.Welcome, TimeSpan.FromSeconds(30));
+
+        using var scope = Fixture.Factory.Services.CreateScope();
+        var outbox = scope.ServiceProvider.GetRequiredService<IEmailOutbox>();
+
+        Assert.True(await outbox.QueuedRecentlyAsync(
+            alice.Id, [EmailKind.Welcome, EmailKind.ConfirmEmail], TimeSpan.FromMinutes(2), CancellationToken.None));
+        Assert.False(await outbox.QueuedRecentlyAsync(
+            alice.Id, [EmailKind.ConfirmEmail, EmailKind.PasswordReset], TimeSpan.FromMinutes(2), CancellationToken.None));
+        Assert.False(await outbox.QueuedRecentlyAsync(
+            alice.Id, [EmailKind.Welcome, EmailKind.ConfirmEmail], TimeSpan.FromSeconds(5), CancellationToken.None));
+    }
 }
