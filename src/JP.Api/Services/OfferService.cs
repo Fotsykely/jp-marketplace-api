@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
+using JP.Api.Services.Mailing;
 
 namespace JP.Api.Services;
 
@@ -58,7 +59,8 @@ public interface IOfferService
     Task<OfferOutcome<OfferDto>> CounterAsync(Guid offerId, Guid userId, decimal amount, CancellationToken ct);
 }
 
-public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> limits) : IOfferService
+public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> limits, INotificationService notifications)
+    : IOfferService
 {
     // Entity -> DTO projection, so EF only reads the needed columns
     private static readonly Expression<Func<Offer, OfferDto>> ToDto = o => new OfferDto(
@@ -89,6 +91,8 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
 
         var offer = new Offer { ItemId = itemId, BuyerId = buyerId, Amount = amount };
         db.Offers.Add(offer);
+        // The seller's mail is stored by the same SaveChanges as the offer: no offer, no mail
+        await notifications.OfferReceivedAsync(itemId, buyerId, amount, ct);
         await db.SaveChangesAsync(ct);
 
         return await GetDtoAsync(offer.Id, ct);
@@ -136,7 +140,7 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (await CheckPartiesAsync(buyerId, item.SellerId, requireOther: true, ct) is OfferError partyError)
             return partyError;
 
-        var reserved = await ReserveItemAsync(itemId, buyerId, item.Price, pendingOfferId: null, ct);
+        var reserved = await ReserveItemAsync(itemId, buyerId, item.Price, pendingOfferId: null, acceptedBy: null, ct);
         if (reserved.Error is OfferError error) return error;
 
         return await GetDtoAsync(reserved.Value, ct);
@@ -153,7 +157,8 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (await CheckPartiesAsync(userId, offer.ProposerId, requireOther: true, ct) is OfferError partyError)
             return partyError;
 
-        var reserved = await ReserveItemAsync(offer.ItemId, offer.BuyerId, offer.Amount, offerId, ct);
+        var acceptedBy = userId == offer.BuyerId ? OfferParty.Buyer : OfferParty.Seller;
+        var reserved = await ReserveItemAsync(offer.ItemId, offer.BuyerId, offer.Amount, offerId, acceptedBy, ct);
         if (reserved.Error is OfferError error)
         {
             // The same limit reads differently for the buyer ("you") and for the seller ("this buyer")
@@ -170,10 +175,11 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
     /// The ONLY place where an item becomes Reserved, whoever triggers it (buyer or seller):
     /// the limit per buyer, the reservation, the accepted offer and the declined ones change together or not at all.
     /// Pass <paramref name="pendingOfferId"/> to accept an existing offer, or null to create one at <paramref name="amount"/>.
-    /// Returns the id of the accepted offer.
+    /// <paramref name="acceptedBy"/> says who accepted (null: the buyer reserved at the asking price, nobody answered).
+    /// The people concerned are told by e-mail in the same transaction. Returns the id of the accepted offer.
     /// </summary>
     private async Task<OfferOutcome<Guid>> ReserveItemAsync(
-        Guid itemId, Guid buyerId, decimal amount, Guid? pendingOfferId, CancellationToken ct)
+        Guid itemId, Guid buyerId, decimal amount, Guid? pendingOfferId, OfferParty? acceptedBy, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -222,12 +228,27 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
             acceptedId = offer.Id;
         }
 
+        // The other buyers are about to lose their pending offer: read who they are BEFORE it changes, to tell them.
+        // (The buyer's own pending offer is closed too, but they are the one acting: no mail for that.)
+        var closed = await db.Offers.AsNoTracking()
+            .Where(o => o.ItemId == itemId && o.Id != acceptedId && o.Status == OfferStatus.Pending && o.BuyerId != buyerId)
+            .Select(o => new ClosedOffer(o.BuyerId, o.Amount))
+            .ToListAsync(ct);
+
         // Everybody else who was waiting for an answer is told no (the buyer's own pending offer included)
         await db.Offers
             .Where(o => o.ItemId == itemId && o.Id != acceptedId && o.Status == OfferStatus.Pending)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(o => o.Status, OfferStatus.Declined)
                 .SetProperty(o => o.RespondedAt, now), ct);
+
+        // The mails are stored by the SaveChanges below, in this very transaction: if anything above gave up, none exists
+        if (acceptedBy is OfferParty accepter)
+            await notifications.OfferAcceptedAsync(itemId, buyerId, accepter, amount, ct);
+        else
+            await notifications.ReservedAtAskingPriceAsync(itemId, buyerId, amount, ct);
+        await notifications.OffersClosedAsync(itemId, closed, OffersClosedReason.ReservedByAnother, ct);
+        await db.SaveChangesAsync(ct);
 
         await tx.CommitAsync(ct);
         return acceptedId;
@@ -240,13 +261,19 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         if (offer.ResponderId != userId) return OfferError.NotYourTurn;
         if (offer.Status != OfferStatus.Pending) return OfferError.AlreadyAnswered;
 
+        // The change and the mail to the person who proposed the price go in one transaction
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         // "WHERE Status = Pending": if an accept or a counter got there first, this one loses
         var declined = await db.Offers
             .Where(o => o.Id == offerId && o.Status == OfferStatus.Pending)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(o => o.Status, OfferStatus.Declined)
                 .SetProperty(o => o.RespondedAt, DateTime.UtcNow), ct);
-        if (declined == 0) return OfferError.AlreadyAnswered;
+        if (declined == 0) return OfferError.AlreadyAnswered; // leaving without commit = rollback
+
+        await notifications.OfferDeclinedAsync(offer.ItemId, offer.BuyerId, offer.ResponderParty, offer.Amount, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return await GetDtoAsync(offerId, ct);
     }
@@ -289,6 +316,7 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
             ProposedBy = sellerCounters ? OfferParty.Seller : OfferParty.Buyer
         };
         db.Offers.Add(next);
+        await notifications.CounterOfferedAsync(offer.ItemId, offer.BuyerId, next.ProposedBy, amount, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
@@ -304,6 +332,9 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         public Guid ResponderId => ProposedBy == OfferParty.Buyer ? SellerId : BuyerId;
 
         public Guid ProposerId => ProposedBy == OfferParty.Buyer ? BuyerId : SellerId;
+
+        /// <summary>Which side answers: the one that did NOT propose the price.</summary>
+        public OfferParty ResponderParty => ProposedBy == OfferParty.Buyer ? OfferParty.Seller : OfferParty.Buyer;
     }
 
     private Task<AnswerContext?> FindForAnswerAsync(Guid offerId, CancellationToken ct) =>

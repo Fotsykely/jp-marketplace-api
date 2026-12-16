@@ -5,12 +5,13 @@ using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.Services;
+using JP.Api.Services.Mailing;
 
 namespace JP.Api.Controllers;
 
 [ApiController]
 [Route("api/items")]
-public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControllerBase
+public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificationService notifications) : ApiControllerBase
 {
     private const int MaxPhotosPerItem = 8;
     private const long MaxPhotoBytes = 5 * 1024 * 1024; // 5 MB
@@ -211,6 +212,9 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
         {
             accepted.Status = OfferStatus.Cancelled;
             accepted.RespondedAt = DateTime.UtcNow;
+            // The other party is told by the same SaveChanges that stores the cancellation
+            var cancelledBy = item.SellerId == userId ? OfferParty.Seller : OfferParty.Buyer;
+            await notifications.ReservationCancelledAsync(id, accepted.BuyerId, cancelledBy, ct);
         }
 
         await db.SaveChangesAsync(ct);
@@ -246,12 +250,26 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos) : ApiControl
                 .SetProperty(i => i.UpdatedAt, now), ct);
         if (sold == 0) return Conflict(new ProblemDetails { Title = "Cet article est déjà vendu." });
 
+        // Who is to be told, read before the offers change: the buyer who held the reservation, and the buyers still waiting
+        var buyerId = await db.Offers.AsNoTracking()
+            .Where(o => o.ItemId == id && o.Status == OfferStatus.Accepted)
+            .Select(o => (Guid?)o.BuyerId)
+            .FirstOrDefaultAsync(ct);
+        var closed = await db.Offers.AsNoTracking()
+            .Where(o => o.ItemId == id && o.Status == OfferStatus.Pending)
+            .Select(o => new ClosedOffer(o.BuyerId, o.Amount))
+            .ToListAsync(ct);
+
         // Offers still waiting for an answer will never get one: close them
         await db.Offers
             .Where(o => o.ItemId == id && o.Status == OfferStatus.Pending)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(o => o.Status, OfferStatus.Declined)
                 .SetProperty(o => o.RespondedAt, now), ct);
+
+        if (buyerId is Guid reservedFor) await notifications.ItemSoldAsync(id, reservedFor, ct);
+        await notifications.OffersClosedAsync(id, closed, OffersClosedReason.Sold, ct);
+        await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return NoContent();
     }

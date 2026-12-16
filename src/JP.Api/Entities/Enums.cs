@@ -48,7 +48,18 @@ public enum EmailKind
     Welcome,          // account created
     ConfirmEmail,     // link to confirm the address
     PasswordReset,    // link to choose a new password
-    PasswordChanged   // the password was just changed
+    PasswordChanged,  // the password was just changed
+
+    // Negotiation and reservation: told to the person who did NOT act (stored as text, so adding a kind needs no migration)
+    OfferReceived,        // a buyer made an offer: tells the seller
+    OfferCountered,       // the other party answered with another price
+    OfferAccepted,        // the price was accepted and the item is reserved: tells who proposed it
+    OfferDeclined,        // the price was refused: tells who proposed it
+    ItemReserved,         // a buyer reserved at the asking price: tells the seller
+    OffersClosed,         // a pending offer will never be answered (item reserved by someone else, or sold)
+    ReservationCancelled, // one party cancelled the reservation: tells the other
+    ReservationExpired,   // nobody concluded in time: tells both
+    ItemSold              // the seller closed the sale: tells the buyer
 }
 
 /// <summary>Lifecycle of a Stripe payment.</summary>

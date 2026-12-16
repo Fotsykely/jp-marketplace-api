@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
+using JP.Api.Services.Mailing;
 
 namespace JP.Api.Services;
 
@@ -22,7 +23,8 @@ public interface IReservationService
         Guid userId, ReservationRole role, ItemStatus? status, PageQuery query, CancellationToken ct);
 }
 
-public class ReservationService(AppDbContext db, IOptions<ReservationExpiryOptions> expiry) : IReservationService
+public class ReservationService(
+    AppDbContext db, IOptions<ReservationExpiryOptions> expiry, INotificationService notifications) : IReservationService
 {
     public async Task<PagedResult<ReservationDto>> ListAsync(
         Guid userId, ReservationRole role, ItemStatus? status, PageQuery query, CancellationToken ct)
@@ -79,15 +81,15 @@ public class ReservationService(AppDbContext db, IOptions<ReservationExpiryOptio
     public async Task<int> ExpireStaleAsync(DateTime cutoff, CancellationToken ct)
     {
         // The moment of the reservation is the moment the seller accepted the offer
-        var staleItemIds = await db.Offers.AsNoTracking()
+        var stale = await db.Offers.AsNoTracking()
             .Where(o => o.Status == OfferStatus.Accepted
                         && o.RespondedAt < cutoff
                         && o.Item.Status == ItemStatus.Reserved)
-            .Select(o => o.ItemId)
+            .Select(o => new { o.ItemId, o.BuyerId })
             .ToListAsync(ct);
 
         var released = 0;
-        foreach (var itemId in staleItemIds)
+        foreach (var (itemId, buyerId) in stale.Select(s => (s.ItemId, s.BuyerId)))
         {
             var now = DateTime.UtcNow;
             // One transaction per item: the item and its accepted offer change together
@@ -107,6 +109,10 @@ public class ReservationService(AppDbContext db, IOptions<ReservationExpiryOptio
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(o => o.Status, OfferStatus.Cancelled)
                     .SetProperty(o => o.RespondedAt, now), ct);
+
+            // Seller and buyer are told in the same transaction: an item that was NOT released sends nothing
+            await notifications.ReservationExpiredAsync(itemId, buyerId, ct);
+            await db.SaveChangesAsync(ct);
 
             await tx.CommitAsync(ct);
             released++;

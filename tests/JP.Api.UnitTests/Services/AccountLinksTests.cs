@@ -76,4 +76,28 @@ public class AccountLinksTests
         Assert.Equal("https://jp.test/compte/securite", links.SecurityPage());
         Assert.Equal("https://jp.test", links.Home());
     }
+
+    [Fact]
+    public void ItemLink_PointsToTheItemPage()
+    {
+        var id = Guid.Parse("3f2b8c1e-5a4d-4c6b-9e7f-1a2b3c4d5e6f");
+
+        Assert.Equal($"https://jp.test/articles/{id}", Links().Item(id));
+    }
+
+    [Fact]
+    public void MySalesAndMyOffers_AreTheListsOfTheSellerAndOfTheBuyer_WithOptionalTabs()
+    {
+        var links = Links();
+
+        Assert.Equal("https://jp.test/compte/ventes", links.MySales());
+        Assert.Equal("https://jp.test/compte/ventes?onglet=reservations", links.MySales("reservations"));
+        Assert.Equal("https://jp.test/compte/offres", links.MyOffers());
+        Assert.Equal("https://jp.test/compte/offres?onglet=achats", links.MyOffers("achats"));
+        Assert.Equal("https://jp.test/catalogue", links.Catalogue());
+    }
+
+    [Fact]
+    public void TheLinks_IgnoreASlashAtTheEndOfTheBaseUrl() =>
+        Assert.Equal("https://jp.test/compte/ventes", Links("https://jp.test/").MySales());
 }

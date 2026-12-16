@@ -55,6 +55,8 @@ builder.Services.Configure<EmailOutboxOptions>(builder.Configuration.GetSection(
 builder.Services.Configure<FrontendOptions>(builder.Configuration.GetSection(FrontendOptions.SectionName));
 builder.Services.AddScoped<AccountLinks>();
 builder.Services.AddScoped<IEmailOutbox, EmailOutboxService>();
+// Tells people by e-mail what happened to their offers and reservations (see NotificationService)
+builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<EmailOutboxProcessor>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
