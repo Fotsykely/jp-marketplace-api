@@ -152,6 +152,23 @@ public class SmtpEmailSenderTests(MailpitFixture mailpit) : IClassFixture<Mailpi
     }
 
     [Fact]
+    public async Task SendAsync_WithAUserNameButNoPassword_SaysWhatIsMissing_BeforeConnecting()
+    {
+        var sender = NewSender(o =>
+        {
+            o.Smtp.UserName = "resend";
+            o.Smtp.Password = null;
+            o.Smtp.Security = SmtpSecurity.StartTls;
+        });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(new EmailMessage(NewRecipient(), "s", null, "t"), CancellationToken.None));
+
+        Assert.Contains("Email:Smtp:Password", error.Message);
+        Assert.Contains("API key", error.Message);
+    }
+
+    [Fact]
     public async Task SendAsync_WhenTheServerIsUnreachable_Throws_SoTheOutboxCanRetry()
     {
         var closedPort = GetClosedPort();

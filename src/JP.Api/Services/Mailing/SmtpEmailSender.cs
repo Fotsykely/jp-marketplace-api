@@ -35,6 +35,9 @@ public class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSender
         if (hasCredentials && smtp.Security == SmtpSecurity.None)
             throw new InvalidOperationException(
                 "Email:Smtp has a user name but Security is None: refusing to send credentials unencrypted. Use StartTls or SslOnConnect.");
+        // Say what is missing: otherwise MailKit fails later with "Value cannot be null (Parameter 'password')"
+        if (hasCredentials && string.IsNullOrEmpty(smtp.Password))
+            throw new InvalidOperationException("Email:Smtp:UserName is set but Email:Smtp:Password is not (for Resend, the password is the API key).");
 
         var mime = new MimeMessage();
         mime.From.Add(new MailboxAddress(settings.FromName, settings.FromAddress));
@@ -45,8 +48,8 @@ public class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSender
 
         using var client = new SmtpClient { Timeout = 20_000 };
         await client.ConnectAsync(smtp.Host, smtp.Port, ToSocketOptions(smtp.Security), ct);
-        if (hasCredentials)
-            await client.AuthenticateAsync(smtp.UserName, smtp.Password, ct);
+        if (smtp is { UserName: { Length: > 0 } userName, Password: { } password })
+            await client.AuthenticateAsync(userName, password, ct);
         // MailKit 5 sends a "request" that wraps the message (it can also carry per-recipient options)
         await client.SendAsync(new SendRequest(mime), ct);
         await client.DisconnectAsync(quit: true, ct);
