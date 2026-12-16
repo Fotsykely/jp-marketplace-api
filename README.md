@@ -80,7 +80,8 @@ In the Development environment the app applies the EF Core migrations and insert
 |---|---|---|
 | `POST` | `/api/auth/register` | Create an account, returns a JWT |
 | `POST` | `/api/auth/login` | Log in with user name or email, returns a JWT |
-| `GET` | `/api/auth/me` | 🔒 Current account |
+| `GET` | `/api/auth/me` | 🔒 Current account, with my phone number and whether it is on WhatsApp |
+| `PUT` | `/api/users/me/contact` | 🔒 `{ "phoneNumber": "034 12 345 67", "isWhatsApp": true }`. Private; cannot be removed. `400` on an invalid number |
 | `GET` | `/api/users/{id}` | Public seller profile (no email) with the list of their active shops |
 | `GET` | `/api/categories` | List categories (two-level hierarchy) |
 | `GET` | `/api/items` | Search the catalogue (filters, sorting, pagination) |
@@ -94,13 +95,18 @@ In the Development environment the app applies the EF Core migrations and insert
 | `POST` | `/api/items/{id}/favorite` | 🔒 Add to favourites (idempotent, not on your own listing) |
 | `DELETE` | `/api/items/{id}/favorite` | 🔒 Remove from favourites (idempotent) |
 | `GET` | `/api/users/me/favorites` | 🔒 My favourites, most recent first (paginated) |
+| `POST` | `/api/items/{id}/reserve` | 🔒 "Réserver": reserve at the asking price for 48 h, no seller approval. `201` with the offer (born `Accepted`). `409` own item, not available, shop paused, `phone_required`, `other_phone_missing`, or too many reservations |
 | `POST` | `/api/items/{id}/offers` | 🔒 Make a price offer (body `{ "amount": 35 }`, below the asking price; one pending offer per buyer and item) |
 | `GET` | `/api/items/{id}/offers` | 🔒 Offers received on a listing (seller only, paginated) |
-| `GET` | `/api/users/me/offers` | 🔒 Offers I made, most recent first (paginated) |
-| `POST` | `/api/offers/{id}/accept` | 🔒 Accept an offer (seller only; declines the other pending offers on the item) |
-| `POST` | `/api/offers/{id}/decline` | 🔒 Decline an offer (seller only) |
-| `POST` | `/api/items/{id}/cancel-reservation` | 🔒 `Reserved → Available`; the accepted offer becomes `Cancelled` (seller only) |
-| `POST` | `/api/items/{id}/mark-sold` | 🔒 "Vente conclue": `Reserved → Sold` once the buyer paid in person (seller only; `409` if the item is not reserved) |
+| `GET` | `/api/users/me/offers` | 🔒 Offers I made, counter-offers waiting for my answer first, then most recent (paginated) |
+| `GET` | `/api/users/me/received-offers?status=` | 🔒 Offers on all my items, those waiting for my answer first (paginated, optional `status` filter) |
+| `POST` | `/api/offers/{id}/accept` | 🔒 Accept an offer: reserves the item at that price and declines the other pending offers. Only the party who did **not** propose the price (`403` otherwise) |
+| `POST` | `/api/offers/{id}/decline` | 🔒 Decline an offer (same party as accept) |
+| `POST` | `/api/offers/{id}/counter` | 🔒 `{ "amount": 45 }`: answer with another price (same party as accept). The offer becomes `Countered`; returns the new `Pending` offer, proposed by the other side |
+| `GET` | `/api/items/{id}/contact` | 🔒 The OTHER person's phone (typed and `+261...` form, WhatsApp flag), only for the seller and the buyer while the item is reserved (`403` otherwise, `409` when nothing is reserved) |
+| `GET` | `/api/users/me/reservations?role=` | 🔒 `role=Seller` (dashboard) or `Buyer` (my purchases), optional `status=Reserved\|Sold`: reserved items (soonest to expire first) then sold ones, with price, other party, `reservedAt`, `expiresAt`, `soldAt` |
+| `POST` | `/api/items/{id}/cancel-reservation` | 🔒 `Reserved → Available`; the accepted offer becomes `Cancelled` (the seller or the buyer of the reservation; frees the buyer's slot) |
+| `POST` | `/api/items/{id}/mark-sold` | 🔒 "Vente conclue": `Reserved → Sold` after the handover, or `Available → Sold` for an item sold elsewhere (seller only; pending offers are declined; `409` if already sold) |
 | `POST` | `/api/items/{id}/checkout` | 🔒 Only when `Payments:Enabled` is `true` (`404` otherwise). Create (or reuse) a Stripe Checkout Session for a reserved item (buyer of the accepted offer only). Returns `{ "url": "..." }` to redirect the buyer to |
 | `GET` | `/api/shops?page=` | Active shops (slug, name, last update), for the sitemap |
 | `GET` | `/api/shops/{slug}` | Public storefront. `404` when unknown **or paused** |
@@ -116,6 +122,15 @@ In the Development environment the app applies the EF Core migrations and insert
 | `POST` | `/api/stripe/webhook` | Called by Stripe (no JWT, verified by the `Stripe-Signature` header). Idempotent: `Reserved → Sold` once the payment is confirmed |
 
 🔒 = requires `Authorization: Bearer <token>`. Without a token the API answers `401`; with another user's token on someone else's listing, `403`.
+
+**Reservations and negotiation** (payment is made in person, at handover)
+
+- **Reserve**: `POST /api/items/{id}/reserve` takes the item at the asking price for 48 h. Every way of reserving (a buyer reserving, a seller accepting an offer, a buyer accepting a counter-offer) goes through one method in `OfferService` that takes a per-buyer lock, checks the limit and flips the item with a conditional `UPDATE`, so parallel requests can neither exceed the limit nor reserve the same item twice.
+- **Limit**: `Reservations:MaxActivePerBuyer` (3). Counted: items still `Reserved` whose accepted offer is the buyer's. Cancelling, expiry and a completed sale free a slot.
+- **Expiry**: `ReservationExpiry:Duration` (`2.00:00:00`; write days.hh:mm:ss, because .NET reads `48:00:00` as 48 **days**). A background worker puts expired items back on sale and cancels their offer.
+- **Counter-offers**: each proposal is its own offer with `ProposedBy` (`Buyer` or `Seller`); only the other party can answer it. Prices converge: a seller's counter is above the buyer's price, a buyer's answer below the seller's, both under the asking price. One pending proposal per buyer and item.
+- **Phone numbers**: needed to make an offer, reserve, accept or counter (declining needs none), and both numbers must exist before an item becomes reserved (`409` with `code` `phone_required` or `other_phone_missing`). They are never in a public DTO. `Services/PhoneNumbers.cs` builds the international form, assuming Madagascar (`261`) for numbers starting with `0`.
+- **Online payment** is off (`Payments:Enabled: false`); the Stripe code stays, switched off, for later.
 
 **Shops**
 
@@ -196,6 +211,7 @@ dotnet ef database update                    # apply migrations manually
 - [x] Order state machine: `Available → Reserved → Sold`
 - [x] Stripe payment (test mode) with idempotent webhook (Checkout Session, `Stripe:Currency` setting, automatic refund if paid after the reservation ended)
 - [x] Automatic reservation expiry with a `BackgroundService` (`ReservationExpiry` settings: `Duration` 48h, `CheckInterval` 5 min)
+- [x] Pay in person: reserve at the asking price, counter-offers, 3 active reservations per buyer, phone numbers shared during a reservation, "vente conclue", seller dashboard data
 - [ ] Ratings and reviews
 
 **Step 5 — Production quality**

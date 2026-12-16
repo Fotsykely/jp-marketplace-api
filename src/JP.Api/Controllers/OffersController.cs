@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using JP.Api.Dtos;
+using JP.Api.Entities;
 using JP.Api.Services;
 
 namespace JP.Api.Controllers;
@@ -68,6 +69,16 @@ public class OffersController(IOfferService offers) : ApiControllerBase
         if (CurrentUserId is not Guid userId) return Unauthorized();
 
         return await offers.ListMadeByAsync(userId, query, ct);
+    }
+
+    // GET /api/users/me/received-offers?status=Pending   (offers on all my items; the ones I must answer first)
+    [HttpGet("api/users/me/received-offers")]
+    public async Task<ActionResult<PagedResult<OfferDto>>> ListReceived(
+        [FromQuery] OfferStatus? status, [FromQuery] PageQuery query, CancellationToken ct)
+    {
+        if (CurrentUserId is not Guid userId) return Unauthorized();
+
+        return await offers.ListReceivedByAsync(userId, status, query, ct);
     }
 
     // POST /api/offers/{id}/accept   (the party who did NOT propose this price: the seller for an offer,

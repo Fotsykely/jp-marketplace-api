@@ -47,6 +47,9 @@ public interface IOfferService
     Task<OfferOutcome<OfferDto>> ReserveAsync(Guid itemId, Guid buyerId, CancellationToken ct);
     Task<OfferOutcome<PagedResult<OfferDto>>> ListForItemAsync(Guid itemId, Guid sellerId, PageQuery query, CancellationToken ct);
     Task<PagedResult<OfferDto>> ListMadeByAsync(Guid buyerId, PageQuery query, CancellationToken ct);
+
+    /// <summary>Offers received on all the seller's items, the ones waiting for their answer first.</summary>
+    Task<PagedResult<OfferDto>> ListReceivedByAsync(Guid sellerId, OfferStatus? status, PageQuery query, CancellationToken ct);
     Task<OfferOutcome<OfferDto>> AcceptAsync(Guid offerId, Guid userId, CancellationToken ct);
     Task<OfferOutcome<OfferDto>> DeclineAsync(Guid offerId, Guid userId, CancellationToken ct);
 
@@ -58,7 +61,9 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
 {
     // Entity -> DTO projection, so EF only reads the needed columns
     private static readonly Expression<Func<Offer, OfferDto>> ToDto = o => new OfferDto(
-        o.Id, o.ItemId, o.Item.Title, o.Item.Price, o.BuyerId, o.Buyer.UserName!,
+        o.Id, o.ItemId, o.Item.Title, o.Item.Price, o.Item.Status,
+        o.Item.Photos.OrderBy(p => p.Position).Select(p => p.Url).FirstOrDefault(),
+        o.Item.SellerId, o.Item.Seller.UserName!, o.BuyerId, o.Buyer.UserName!,
         o.Amount, o.Status, o.CreatedAt, o.RespondedAt, o.ProposedBy);
 
     public async Task<OfferOutcome<OfferDto>> CreateAsync(
@@ -101,8 +106,18 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         return await PaginateAsync(db.Offers.AsNoTracking().Where(o => o.ItemId == itemId), query, ct);
     }
 
+    // Seller counter-offers waiting for the buyer's answer come first
     public Task<PagedResult<OfferDto>> ListMadeByAsync(Guid buyerId, PageQuery query, CancellationToken ct) =>
-        PaginateAsync(db.Offers.AsNoTracking().Where(o => o.BuyerId == buyerId), query, ct);
+        PaginateAsync(db.Offers.AsNoTracking().Where(o => o.BuyerId == buyerId), query, answeredBy: OfferParty.Buyer, ct);
+
+    // Buyers' offers waiting for the seller's answer come first
+    public Task<PagedResult<OfferDto>> ListReceivedByAsync(
+        Guid sellerId, OfferStatus? status, PageQuery query, CancellationToken ct)
+    {
+        var received = db.Offers.AsNoTracking().Where(o => o.Item.SellerId == sellerId);
+        if (status is not null) received = received.Where(o => o.Status == status);
+        return PaginateAsync(received, query, answeredBy: OfferParty.Seller, ct);
+    }
 
     // Reserving at the asking price: an offer that is born already accepted, so the 48 h expiry,
     // the cancellation and the "when did it start" (RespondedAt) work exactly like for a negotiated price.
@@ -347,11 +362,20 @@ public class OfferService(AppDbContext db, IOptions<ReservationLimitOptions> lim
         db.Offers.AsNoTracking().Where(o => o.Id == id).Select(ToDto).FirstAsync(ct);
 
     private static async Task<PagedResult<OfferDto>> PaginateAsync(
-        IQueryable<Offer> offers, PageQuery query, CancellationToken ct)
+        IQueryable<Offer> offers, PageQuery query, CancellationToken ct) =>
+        await PaginateAsync(offers, query, answeredBy: null, ct);
+
+    /// <summary>
+    /// Newest first. With <paramref name="answeredBy"/>, the pending offers THAT party has to answer
+    /// (proposed by the other one) come before everything else.
+    /// </summary>
+    private static async Task<PagedResult<OfferDto>> PaginateAsync(
+        IQueryable<Offer> offers, PageQuery query, OfferParty? answeredBy, CancellationToken ct)
     {
         var total = await offers.CountAsync(ct);
         var page = await offers
-            .OrderByDescending(o => o.CreatedAt)
+            .OrderBy(o => answeredBy != null && o.Status == OfferStatus.Pending && o.ProposedBy != answeredBy ? 0 : 1)
+            .ThenByDescending(o => o.CreatedAt)
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
             .Select(ToDto)
