@@ -17,6 +17,9 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Online, refuse to start with settings meant for a laptop (demo key, links to localhost, no mail server...)
+if (builder.Environment.IsProduction()) ProductionConfigurationCheck.EnsureValid(builder.Configuration);
+
 // Read right now (not through IOptions): Identity's lockout and the rate limiter are configured below
 var rateLimits = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>()
     ?? new RateLimitOptions();

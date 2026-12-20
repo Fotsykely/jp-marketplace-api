@@ -259,6 +259,8 @@ Nothing is hard-coded for production: every setting below is an environment vari
 | `PhotoStorage__Provider` | `R2` in production (default `Local` writes to the disk, which a PaaS erases at each deploy) |
 | `PhotoStorage__R2__AccountId`, `__AccessKeyId`, `__SecretAccessKey`, `__Bucket`, `__PublicBaseUrl` | Cloudflare R2, see below. The API refuses to start with `R2` if one is empty. |
 
+In the `Production` environment (`ASPNETCORE_ENVIRONMENT=Production`) the API **refuses to start**, and lists every problem at once, when: `Jwt__Key` has fewer than 32 characters or is the development key; `Frontend__BaseUrl` is not a public `https://` address (e.g. still `localhost`); `Email__Smtp__Host` is empty; or payments are enabled (`Payments__Enabled=true`) without the Stripe keys or with return URLs that are not public `https://` addresses. See `ProductionConfigurationCheck`.
+
 ### Photos on Cloudflare R2
 
 1. Cloudflare dashboard > **R2** > create a bucket (e.g. `jp-photos`). Note the **account id** shown on the R2 page.
