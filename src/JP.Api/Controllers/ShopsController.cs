@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using JP.Api.Dtos;
 using JP.Api.Entities;
@@ -36,6 +37,7 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // POST /api/shops
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost]
     public async Task<ActionResult<ShopDto>> Create(CreateShopRequest req, CancellationToken ct)
     {
@@ -50,6 +52,7 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // PUT /api/shops/{id}   (owner only; name, slug, description, city, phone)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPut("{id:guid}")]
     public async Task<ActionResult<ShopDto>> Update(Guid id, UpdateShopRequest req, CancellationToken ct)
     {
@@ -61,16 +64,19 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // POST /api/shops/{id}/pause   (owner only)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/pause")]
     public Task<IActionResult> Pause(Guid id, CancellationToken ct) => SetStatus(id, ShopStatus.Paused, ct);
 
     // POST /api/shops/{id}/resume   (owner only)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/resume")]
     public Task<IActionResult> Resume(Guid id, CancellationToken ct) => SetStatus(id, ShopStatus.Active, ct);
 
     // DELETE /api/shops/{id}   (owner only; 409 while an item is reserved or was paid)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
@@ -94,6 +100,7 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // POST /api/shops/{id}/logo   (multipart/form-data, field name: "file"; JPEG/PNG/WebP, 2 MB)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/logo")]
     [RequestSizeLimit(MaxLogoBytes + MultipartOverhead)]
     public Task<ActionResult<ShopImageDto>> UploadLogo(Guid id, IFormFile file, CancellationToken ct) =>
@@ -101,6 +108,7 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // POST /api/shops/{id}/banner   (multipart/form-data, field name: "file"; JPEG/PNG/WebP, 5 MB)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/banner")]
     [RequestSizeLimit(MaxBannerBytes + MultipartOverhead)]
     public Task<ActionResult<ShopImageDto>> UploadBanner(Guid id, IFormFile file, CancellationToken ct) =>
@@ -108,11 +116,13 @@ public class ShopsController(IShopService shops, IOptions<ShopOptions> options) 
 
     // DELETE /api/shops/{id}/logo
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}/logo")]
     public Task<IActionResult> DeleteLogo(Guid id, CancellationToken ct) => RemoveImage(id, ShopImageKind.Logo, ct);
 
     // DELETE /api/shops/{id}/banner
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}/banner")]
     public Task<IActionResult> DeleteBanner(Guid id, CancellationToken ct) => RemoveImage(id, ShopImageKind.Banner, ct);
 

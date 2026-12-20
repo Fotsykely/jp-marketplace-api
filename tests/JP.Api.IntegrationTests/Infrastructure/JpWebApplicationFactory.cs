@@ -44,6 +44,10 @@ public class JpWebApplicationFactory(string connectionString) : WebApplicationFa
         builder.UseSetting("Stripe:SecretKey", "sk_test_not_used_in_tests");
         builder.UseSetting("Stripe:WebhookSecret", StripeWebhookSecret);
 
+        // Request limits are off by default: the tests sign in and write far more than a person would.
+        // RateLimitingTests turns them on (with tiny limits) in its own factory.
+        builder.UseSetting("RateLimiting:Enabled", "false");
+
         // The expiry worker must never wake up in the middle of a test and touch our data
         builder.UseSetting("ReservationExpiry:CheckInterval", "24:00:00");
 

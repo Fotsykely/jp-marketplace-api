@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using JP.Api.Data;
 using JP.Api.Dtos;
@@ -76,6 +77,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // POST /api/items
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost]
     public async Task<ActionResult<ItemDetailDto>> Create(CreateItemRequest req)
     {
@@ -124,6 +126,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // PUT /api/items/{id}
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, UpdateItemRequest req)
     {
@@ -168,6 +171,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // DELETE /api/items/{id}
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id)
     {
@@ -194,6 +198,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
     // never carries two accepted offers. One SaveChanges = one transaction.
     // A buyer who cannot make it frees the item at once, and one of their reservation slots.
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/cancel-reservation")]
     public async Task<IActionResult> CancelReservation(Guid id, CancellationToken ct)
     {
@@ -226,6 +231,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
     // who reserved; from Available it is a sale made elsewhere (Facebook, a friend...) that the
     // seller reports so the listing stops being offered. Sold is final.
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/mark-sold")]
     public async Task<IActionResult> MarkSold(Guid id, CancellationToken ct)
     {
@@ -276,6 +282,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // POST /api/items/{id}/photos   (multipart/form-data, field name: "file")
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/photos")]
     [RequestSizeLimit(MaxPhotoBytes + 100_000)] // the file plus some multipart overhead
     public async Task<ActionResult<PhotoDto>> AddPhoto(Guid id, IFormFile file, CancellationToken ct)
@@ -329,6 +336,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // DELETE /api/items/{id}/photos/{photoId}
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}/photos/{photoId:int}")]
     public async Task<IActionResult> DeletePhoto(Guid id, int photoId, CancellationToken ct)
     {
@@ -354,6 +362,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // POST /api/items/{id}/favorite   (idempotent: already a favourite -> still 204)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPost("{id:guid}/favorite")]
     public async Task<IActionResult> AddFavorite(Guid id, CancellationToken ct)
     {
@@ -377,6 +386,7 @@ public class ItemsController(AppDbContext db, IPhotoStorage photos, INotificatio
 
     // DELETE /api/items/{id}/favorite   (idempotent: not a favourite -> still 204)
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpDelete("{id:guid}/favorite")]
     public async Task<IActionResult> RemoveFavorite(Guid id, CancellationToken ct)
     {

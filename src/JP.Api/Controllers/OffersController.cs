@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using JP.Api.Dtos;
 using JP.Api.Entities;
 using JP.Api.Services;
@@ -14,6 +15,7 @@ namespace JP.Api.Controllers;
 public class OffersController(IOfferService offers) : ApiControllerBase
 {
     // POST /api/items/{itemId}/offers   { "amount": 35 }
+    [EnableRateLimiting("writes")]
     [HttpPost("api/items/{itemId:guid}/offers")]
     public async Task<ActionResult<OfferDto>> Create(
         Guid itemId, CreateOfferRequest request, CancellationToken ct)
@@ -28,6 +30,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
 
     // POST /api/items/{itemId}/reserve   (no body: reserves at the asking price for 48 h)
     // Returns the offer created already accepted. The buyer then pays the seller in person.
+    [EnableRateLimiting("writes")]
     [HttpPost("api/items/{itemId:guid}/reserve")]
     public async Task<ActionResult<OfferDto>> Reserve(Guid itemId, CancellationToken ct)
     {
@@ -83,6 +86,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
 
     // POST /api/offers/{id}/accept   (the party who did NOT propose this price: the seller for an offer,
     // the buyer for a counter-offer)
+    [EnableRateLimiting("writes")]
     [HttpPost("api/offers/{id:guid}/accept")]
     public async Task<ActionResult<OfferDto>> Accept(Guid id, CancellationToken ct)
     {
@@ -93,6 +97,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
     }
 
     // POST /api/offers/{id}/decline   (same party as accept)
+    [EnableRateLimiting("writes")]
     [HttpPost("api/offers/{id:guid}/decline")]
     public async Task<ActionResult<OfferDto>> Decline(Guid id, CancellationToken ct)
     {
@@ -105,6 +110,7 @@ public class OffersController(IOfferService offers) : ApiControllerBase
     // POST /api/offers/{id}/counter   { "amount": 45 }   (same party as accept)
     // Answers with another price: the offer becomes Countered, and the new proposal (Pending) is
     // for the other party to answer. Returns the NEW offer.
+    [EnableRateLimiting("writes")]
     [HttpPost("api/offers/{id:guid}/counter")]
     public async Task<ActionResult<OfferDto>> Counter(
         Guid id, CounterOfferRequest request, CancellationToken ct)

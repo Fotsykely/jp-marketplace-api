@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using JP.Api.Data;
 using JP.Api.Dtos;
 using JP.Api.Entities;
@@ -27,6 +28,7 @@ public class AuthController(
     // POST /api/auth/register
     // Creates the account, queues the welcome mail (with the link that confirms the address) and logs in.
     // The account and the mail are saved together: no account without its mail, no mail without its account.
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest req, CancellationToken ct)
     {
@@ -60,6 +62,7 @@ public class AuthController(
     }
 
     // POST /api/auth/login
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest req)
     {
@@ -68,10 +71,20 @@ public class AuthController(
             ? await userManager.FindByEmailAsync(login)
             : await userManager.FindByNameAsync(login);
 
-        // Same answer for "unknown user" and "wrong password": don't reveal which accounts exist
-        if (user is null || !await userManager.CheckPasswordAsync(user, req.Password))
-            return Unauthorized(new ProblemDetails { Title = "Identifiants invalides." });
+        // Same answer for "unknown user", "wrong password" and "account locked": don't reveal which accounts exist
+        // (nor that one is locked). A locked account refuses even the right password until the lockout ends,
+        // or until its owner resets the password through the mailed link.
+        if (user is null || await userManager.IsLockedOutAsync(user))
+            return InvalidCredentials();
 
+        if (!await userManager.CheckPasswordAsync(user, req.Password))
+        {
+            // Counts the failure; once the limit is reached the account gets locked
+            await userManager.AccessFailedAsync(user);
+            return InvalidCredentials();
+        }
+
+        await userManager.ResetAccessFailedCountAsync(user);
         return BuildAuthResponse(user);
     }
 
@@ -82,6 +95,7 @@ public class AuthController(
     //   201 new account created (needs userName)
     //   409 username_required (+ suggestedUserName): a new person who has not chosen a user name yet
     //   401 invalid token / address not verified by Google, 400 refused user name, 404 when Google is not configured
+    [EnableRateLimiting("auth")]
     [HttpPost("google")]
     public async Task<ActionResult<AuthResponse>> SignInWithGoogle(GoogleLoginRequest req, CancellationToken ct)
     {
@@ -124,6 +138,7 @@ public class AuthController(
     // POST /api/auth/forgot-password   { "email": "..." }
     // ALWAYS answers 204, whether the account exists or not: this endpoint must not tell who has an account.
     // If it exists, a mail with a one-time link goes to the outbox (at most one every 2 minutes per account).
+    [EnableRateLimiting("auth")]
     [HttpPost("forgot-password")]
     public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest req, CancellationToken ct)
     {
@@ -144,6 +159,7 @@ public class AuthController(
     // userId and token are the two values of the link in the mail. On success the new password is saved,
     // every session of the account is cut (security stamp), and the address counts as confirmed
     // (only the owner of the mailbox could have used the link).
+    [EnableRateLimiting("auth")]
     [HttpPost("reset-password")]
     public async Task<IActionResult> ResetPassword(ResetPasswordRequest req, CancellationToken ct)
     {
@@ -167,6 +183,9 @@ public class AuthController(
         }
 
         user.EmailConfirmed = true;
+        // Whoever owns the mailbox may get back in, even if the account was locked by a wave of wrong passwords
+        user.AccessFailedCount = 0;
+        user.LockoutEnd = null;
         outbox.Enqueue(user.Id, EmailKind.PasswordChanged, user.Email!,
             AccountEmails.PasswordChanged(user.UserName!, links.ForgotPasswordPage()));
         await db.SaveChangesAsync(ct);
@@ -178,6 +197,7 @@ public class AuthController(
     // The two values of the link in the welcome mail. Needs no login: the link is the proof, and people often
     // open it on their phone. Confirming an address does NOT change the security stamp, so sessions stay open.
     // Answering 204 for an address that is already confirmed makes a second click (or an old mail) harmless.
+    [EnableRateLimiting("auth")]
     [HttpPost("confirm-email")]
     public async Task<IActionResult> ConfirmEmail(ConfirmEmailRequest req)
     {
@@ -216,6 +236,9 @@ public class AuthController(
         await db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    private UnauthorizedObjectResult InvalidCredentials() =>
+        Unauthorized(new ProblemDetails { Title = "Identifiants invalides." });
 
     private ObjectResult InvalidLink() =>
         Problem(title: "Ce lien est invalide ou a expiré. Demande-en un nouveau.", statusCode: StatusCodes.Status400BadRequest);

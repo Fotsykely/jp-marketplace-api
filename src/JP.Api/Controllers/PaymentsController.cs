@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using JP.Api.Dtos;
 using JP.Api.Services;
@@ -14,6 +15,7 @@ public class PaymentsController(IPaymentService payments, IOptions<PaymentsOptio
     // POST /api/items/{id}/checkout   (buyer of the accepted offer only)
     // Returns the Stripe payment page URL; the front end redirects the buyer there.
     // Payment happens in person by default ("Payments:Enabled": false): the endpoint then does not exist.
+    [EnableRateLimiting("writes")]
     [HttpPost("api/items/{id:guid}/checkout")]
     public async Task<ActionResult<CheckoutResponse>> Checkout(Guid id, CancellationToken ct)
     {

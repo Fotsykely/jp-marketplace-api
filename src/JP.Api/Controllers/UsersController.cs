@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using JP.Api.Data;
 using JP.Api.Dtos;
@@ -35,6 +36,7 @@ public class UsersController(AppDbContext db, IShopService shops) : ApiControlle
     // The number is private: only the other party of an active reservation ever sees it.
     // It cannot be removed, so that a reservation always has a way to reach both people.
     [Authorize]
+    [EnableRateLimiting("writes")]
     [HttpPut("me/contact")]
     public async Task<ActionResult<UserDto>> UpdateMyContact(UpdateContactRequest request, CancellationToken ct)
     {

@@ -1,7 +1,10 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
@@ -14,6 +17,10 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Read right now (not through IOptions): Identity's lockout and the rate limiter are configured below
+var rateLimits = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>()
+    ?? new RateLimitOptions();
+
 // --- Services (the equivalent of Spring's @Bean / @Configuration) ---
 builder.Services.AddDbContext<AppDbContext>(opt =>
     opt.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
@@ -24,6 +31,10 @@ builder.Services.AddIdentityCore<User>(o =>
     {
         o.User.RequireUniqueEmail = true;
         o.Password.RequiredLength = 8;
+        // Too many wrong passwords in a row lock the account for a while (see AuthController.Login)
+        o.Lockout.AllowedForNewUsers = true;
+        o.Lockout.MaxFailedAccessAttempts = rateLimits.Lockout.MaxFailedAttempts;
+        o.Lockout.DefaultLockoutTimeSpan = rateLimits.Lockout.Duration;
         // The confirmation link has its own provider, so it can last longer than a password reset link
         o.Tokens.EmailConfirmationTokenProvider = EmailConfirmationTokenProviderOptions.ProviderName;
     })
@@ -111,6 +122,53 @@ builder.Services.AddControllers()
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
+// Request limits. Two named policies, applied with [EnableRateLimiting("...")] on the controllers:
+//   "auth"   anonymous /api/auth routes, counted per IP address (the caller has no account yet)
+//   "writes" POST/PUT/DELETE, counted per signed-in user (falls back to the IP address)
+// When RateLimiting:Enabled is false the policies still exist but let everything through.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.OnRejected = async (context, ct) =>
+    {
+        var http = context.HttpContext;
+        var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay)
+            ? (int)Math.Ceiling(delay.TotalSeconds)
+            : (int?)null;
+        if (retryAfter is not null) http.Response.Headers.RetryAfter = retryAfter.Value.ToString();
+
+        http.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await http.Response.WriteAsJsonAsync(new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = retryAfter is null
+                ? "Trop de requêtes. Réessayez dans un instant."
+                : $"Trop de requêtes. Réessayez dans {retryAfter} secondes."
+        }, ct);
+    };
+
+    o.AddPolicy("auth", http => rateLimits.Enabled
+        ? RateLimitPartition.GetFixedWindowLimiter(
+            "ip:" + http.Connection.RemoteIpAddress,
+            _ => FixedWindow(rateLimits.Auth))
+        : RateLimitPartition.GetNoLimiter("off"));
+
+    o.AddPolicy("writes", http => rateLimits.Enabled
+        ? RateLimitPartition.GetFixedWindowLimiter(
+            http.User.FindFirstValue(JwtRegisteredClaimNames.Sub) is { } userId
+                ? "user:" + userId
+                : "ip:" + http.Connection.RemoteIpAddress,
+            _ => FixedWindow(rateLimits.Writes))
+        : RateLimitPartition.GetNoLimiter("off"));
+
+    static FixedWindowRateLimiterOptions FixedWindow(RateLimitOptions.WindowLimit limit) => new()
+    {
+        PermitLimit = limit.PermitLimit,
+        Window = limit.Window,
+        QueueLimit = 0 // refuse right away instead of making the caller wait
+    };
+});
+
 // Allow the future Next.js frontend locally
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.WithOrigins("http://localhost:3000").AllowAnyHeader().AllowAnyMethod()));
@@ -146,6 +204,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseCors();
 app.UseAuthentication(); // who are you? (reads the token)
 app.UseAuthorization();  // are you allowed? ([Authorize])
+app.UseRateLimiter();    // after authentication: the "writes" limit is counted per user
 app.MapControllers();
 
 app.Run();
