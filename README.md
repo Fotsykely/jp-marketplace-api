@@ -245,6 +245,30 @@ Against brute force and floods, in the `RateLimiting` section of `appsettings.js
 - `RateLimiting:Enabled=false` switches the request limits off (the lockout stays on). The integration tests do this, and turn them on with tiny values in `RateLimitingTests`.
 - **Behind a reverse proxy** the API sees the proxy's address, so every visitor would share one "per IP" budget. Before deploying, add `UseForwardedHeaders` (`X-Forwarded-For`) with the proxy in `KnownProxies`.
 
+## Going to production: settings
+
+Nothing is hard-coded for production: every setting below is an environment variable on the host (`Section__Key`, with a double underscore; arrays take an index: `Cors__AllowedOrigins__0`). Secrets never go in `appsettings.json`.
+
+| Variable | What |
+|---|---|
+| `ConnectionStrings__Default` | PostgreSQL connection string |
+| `Jwt__Key` | Signing key, at least 32 random characters |
+| `Cors__AllowedOrigins__0` | Browser site allowed to call the API, e.g. `https://www.example.com` (no trailing slash). Empty list = none. Add `__1`, `__2`... for more. The Next.js site calls the API from its server, so this matters only for browser clients. |
+| `Frontend__BaseUrl` | Public address of the Next.js site (links in e-mails) |
+| `Stripe__SuccessUrl`, `Stripe__CancelUrl` | Return pages after a payment |
+| `PhotoStorage__Provider` | `R2` in production (default `Local` writes to the disk, which a PaaS erases at each deploy) |
+| `PhotoStorage__R2__AccountId`, `__AccessKeyId`, `__SecretAccessKey`, `__Bucket`, `__PublicBaseUrl` | Cloudflare R2, see below. The API refuses to start with `R2` if one is empty. |
+
+### Photos on Cloudflare R2
+
+1. Cloudflare dashboard > **R2** > create a bucket (e.g. `jp-photos`). Note the **account id** shown on the R2 page.
+2. R2 > **Manage API tokens** > create a token with **Object Read & Write**, limited to that bucket. Keep the access key id and the secret: they are shown once.
+3. In the bucket > **Settings** > **Custom domains** > connect `images.<your domain>` (the domain must be on Cloudflare). That is `PhotoStorage__R2__PublicBaseUrl` (`https://images.<your domain>`).
+4. Set the variables above. Locally: `dotnet user-secrets set "PhotoStorage:R2:SecretAccessKey" "..."` (same for the other keys) and `PhotoStorage:Provider` = `R2`.
+5. On the Next.js site, set `PHOTOS_BASE_URL=https://images.<your domain>` so the image optimiser accepts that address.
+
+Files are named with a generated id and served with a one-year cache. Photos uploaded before the switch (`/uploads/...`) stay on the old disk: switch before going live, or copy them to the bucket and update their URLs.
+
 ## Project structure
 
 ```
@@ -295,7 +319,7 @@ dotnet ef database update                    # apply migrations manually
 
 **Step 3 — Marketplace core**
 - [x] Photo upload to local storage
-- [ ] Photo storage in the cloud (blob storage)
+- [x] Photo storage in the cloud (Cloudflare R2, `PhotoStorage:Provider`)
 - [x] Favourites
 - [ ] Real-time buyer ↔ seller chat with SignalR
 - [x] Price offers

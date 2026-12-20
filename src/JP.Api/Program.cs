@@ -110,10 +110,34 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 builder.Services.AddAuthorization();
 
-// Photo storage: controllers depend on IPhotoStorage, so swapping to cloud storage later
-// only means changing this registration.
+// Photo storage: controllers depend on IPhotoStorage; the "PhotoStorage:Provider" setting picks the
+// implementation: "Local" (disk, development) or "R2" (Cloudflare R2, production).
+// Read right now: the choice is made at startup, and R2 must refuse to start when it is half configured.
 builder.Services.Configure<PhotoStorageOptions>(builder.Configuration.GetSection(PhotoStorageOptions.SectionName));
-builder.Services.AddSingleton<IPhotoStorage, LocalPhotoStorage>();
+var photoOptions = builder.Configuration.GetSection(PhotoStorageOptions.SectionName).Get<PhotoStorageOptions>()
+    ?? new PhotoStorageOptions();
+if (photoOptions.UsesR2)
+{
+    var r2 = photoOptions.R2;
+    var missing = new Dictionary<string, string>
+    {
+        ["AccountId"] = r2.AccountId, ["AccessKeyId"] = r2.AccessKeyId, ["SecretAccessKey"] = r2.SecretAccessKey,
+        ["Bucket"] = r2.Bucket, ["PublicBaseUrl"] = r2.PublicBaseUrl
+    }.Where(kv => string.IsNullOrWhiteSpace(kv.Value)).Select(kv => $"PhotoStorage:R2:{kv.Key}").ToArray();
+    if (missing.Length > 0)
+        throw new InvalidOperationException(
+            $"PhotoStorage:Provider is \"R2\" but these settings are empty: {string.Join(", ", missing)}.");
+    builder.Services.AddSingleton<IPhotoStorage, R2PhotoStorage>();
+}
+else if (string.Equals(photoOptions.Provider, PhotoStorageOptions.LocalProvider, StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<IPhotoStorage, LocalPhotoStorage>();
+}
+else
+{
+    throw new InvalidOperationException(
+        $"PhotoStorage:Provider \"{photoOptions.Provider}\" is unknown: use \"{PhotoStorageOptions.LocalProvider}\" or \"{PhotoStorageOptions.R2Provider}\".");
+}
 
 builder.Services.AddControllers()
     // Enums as text in the JSON ("VeryGood" instead of 2)
@@ -198,16 +222,18 @@ if (app.Environment.IsDevelopment())
 
 app.UseExceptionHandler();
 
-// Serve uploaded photos: /uploads/xxx.jpg -> <content root>/uploads/xxx.jpg
-var photoOptions = builder.Configuration.GetSection(PhotoStorageOptions.SectionName).Get<PhotoStorageOptions>()
-    ?? new PhotoStorageOptions();
-var photoDir = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, photoOptions.Directory));
-Directory.CreateDirectory(photoDir);
-app.UseStaticFiles(new StaticFileOptions
+// Local storage only: serve uploaded photos, /uploads/xxx.jpg -> <content root>/uploads/xxx.jpg.
+// With R2 the bucket is public on its own address, so the API serves no file.
+if (!photoOptions.UsesR2)
 {
-    FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(photoDir),
-    RequestPath = photoOptions.RequestPath
-});
+    var photoDir = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, photoOptions.Directory));
+    Directory.CreateDirectory(photoDir);
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(photoDir),
+        RequestPath = photoOptions.RequestPath
+    });
+}
 
 app.UseCors();
 app.UseAuthentication(); // who are you? (reads the token)
