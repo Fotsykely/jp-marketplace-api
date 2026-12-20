@@ -218,16 +218,24 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 
 var app = builder.Build();
 
+// --- Database schema ---
+// Development always migrates; elsewhere only with Database__MigrateOnStartup=true (see the README).
+// It runs before the app accepts any request: the schema is ready when the first one arrives.
+if (DatabaseStartup.ShouldMigrate(app.Environment, app.Configuration))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
+
 // --- HTTP pipeline ---
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();                // OpenAPI JSON: /openapi/v1.json
     app.MapScalarApiReference();     // Test UI: /scalar
 
-    // Apply migrations and insert demo data on startup
+    // Demo data (development only: never in production)
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
     await SeedData.SeedAsync(db, scope.ServiceProvider.GetRequiredService<UserManager<User>>());
 }
 

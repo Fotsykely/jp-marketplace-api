@@ -256,6 +256,7 @@ Nothing is hard-coded for production: every setting below is an environment vari
 | `Cors__AllowedOrigins__0` | Browser site allowed to call the API, e.g. `https://www.example.com` (no trailing slash). Empty list = none. Add `__1`, `__2`... for more. The Next.js site calls the API from its server, so this matters only for browser clients. |
 | `Frontend__BaseUrl` | Public address of the Next.js site (links in e-mails) |
 | `Stripe__SuccessUrl`, `Stripe__CancelUrl` | Return pages after a payment |
+| `Database__MigrateOnStartup` | `true` on the first deploy and for every release that adds a migration: the API builds or updates the schema before it accepts requests (development always does, with demo data; production never loads demo data). Leave it off if you run `dotnet ef database update` yourself. |
 | `PhotoStorage__Provider` | `R2` in production (default `Local` writes to the disk, which a PaaS erases at each deploy) |
 | `PhotoStorage__R2__AccountId`, `__AccessKeyId`, `__SecretAccessKey`, `__Bucket`, `__PublicBaseUrl` | Cloudflare R2, see below. The API refuses to start with `R2` if one is empty. |
 
