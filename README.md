@@ -130,7 +130,7 @@ In the Development environment the app applies the EF Core migrations and insert
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/api/auth/register` | Create an account, returns a JWT (7 days). Queues the welcome mail, which carries the link to confirm the address |
-| `POST` | `/api/auth/login` | Log in with user name or email, returns a JWT. Works with an unconfirmed address |
+| `POST` | `/api/auth/login` | Log in with user name or email, returns a JWT. Works with an unconfirmed address. `401` for a wrong password **and** for a locked account (same answer, see "Request limits") |
 | `POST` | `/api/auth/google` | `{ idToken, userName?, city? }`. Sign in with a Google ID token. `404` until `Google:ClientId` is set; `401` for a forged token or an address Google has not verified; `200` known person; `201` new account; `409` `code: username_required` with a `suggestedUserName` when a new person has not chosen a user name yet; `400` on a taken or invalid `userName` |
 | `POST` | `/api/auth/forgot-password` | `{ email }`. Always `204`, whether the account exists or not. Queues a link valid for 1 hour (at most one mail every 2 minutes per account) |
 | `POST` | `/api/auth/reset-password` | `{ userId, token, newPassword }`. `204`; `400` for an invalid or expired link, or (on `newPassword`) a weak password. The link works once, confirms the address, and **ends every open session** |
@@ -230,6 +230,21 @@ Example:
 curl "http://localhost:5088/api/items?q=nike&sort=price_asc"
 ```
 
+### Request limits
+
+Against brute force and floods, in the `RateLimiting` section of `appsettings.json`:
+
+| What | Default | Counted per |
+|---|---|---|
+| Anonymous `/api/auth/*` routes (login, register, Google, forgot/reset password, confirm e-mail) | 10 requests / minute | IP address |
+| Writes (`POST`/`PUT`/`DELETE` on items, offers, reservations, shops, photos, contact, checkout) | 60 requests / minute | signed-in user |
+| Wrong passwords in a row before an account is locked | 10, for 15 minutes | account |
+
+- Over the limit: `429` with a `Retry-After` header (seconds) and a problem-details body. Reads (`GET`) and the Stripe webhook are not limited.
+- A locked account refuses even the right password, **with the same `401` as a wrong password** (nobody can tell that an account exists or is locked). It unlocks by itself after the lockout, or at once when its owner resets the password with the mailed link. A successful login resets the count.
+- `RateLimiting:Enabled=false` switches the request limits off (the lockout stays on). The integration tests do this, and turn them on with tiny values in `RateLimitingTests`.
+- **Behind a reverse proxy** the API sees the proxy's address, so every visitor would share one "per IP" budget. Before deploying, add `UseForwardedHeaders` (`X-Forwarded-For`) with the proxy in `KnownProxies`.
+
 ## Project structure
 
 ```
@@ -295,5 +310,5 @@ dotnet ef database update                    # apply migrations manually
 **Step 5 — Production quality**
 - [ ] Unit and integration tests (xUnit, Testcontainers)
 - [ ] CI with GitHub Actions
-- [ ] Dockerfile and deployment
+- [ ] Dockerfile and deployment (including `UseForwardedHeaders`, so the per-IP request limits see the real visitor and not the reverse proxy)
 - [ ] Next.js front end
