@@ -169,9 +169,17 @@ builder.Services.AddRateLimiter(o =>
     };
 });
 
-// Allow the future Next.js frontend locally
+// Browser sites allowed to call the API: the list comes from the "Cors" section (nothing is hard-coded).
+// Read right now, because the policy is built at startup. An empty list allows no browser site.
+var corsOptions = builder.Configuration.GetSection(CorsOptions.SectionName).Get<CorsOptions>() ?? new CorsOptions();
+var corsOrigins = corsOptions.AllowedOrigins
+    .Select(o => o.Trim().TrimEnd('/'))
+    .Where(o => o.Length > 0)
+    .ToArray();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-    p.WithOrigins("http://localhost:3000").AllowAnyHeader().AllowAnyMethod()));
+{
+    if (corsOrigins.Length > 0) p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod();
+}));
 
 var app = builder.Build();
 
