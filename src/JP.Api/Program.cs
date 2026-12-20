@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
@@ -45,6 +46,13 @@ builder.Services.AddIdentityCore<User>(o =>
     // Generates and checks the one-time tokens of the links in mails (password reset, e-mail confirmation)
     .AddDefaultTokenProviders()
     .AddTokenProvider<EmailConfirmationTokenProvider<User>>(EmailConfirmationTokenProviderOptions.ProviderName);
+
+// The links of the e-mails (password reset, confirmation) are signed with keys. By default those keys live in memory or
+// on the disk of the server: a restart or a redeploy (and a second instance) would make every link already mailed fail.
+// They are kept in the database instead.
+builder.Services.AddDataProtection()
+    .SetApplicationName("jp-marketplace-api")
+    .PersistKeysToDbContext<AppDbContext>();
 
 // Lifespans of the links (the mails quote the same values): reset 1 hour, confirmation 3 days
 builder.Services.Configure<DataProtectionTokenProviderOptions>(o => o.TokenLifespan = AccountEmails.PasswordResetLifespan);
