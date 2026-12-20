@@ -46,7 +46,10 @@ public class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSender
         // HTML and plain text together: the mail client picks the one it can show
         mime.Body = new BodyBuilder { HtmlBody = message.Html, TextBody = message.Text }.ToMessageBody();
 
-        using var client = new SmtpClient { Timeout = 20_000 };
+        // CheckCertificateRevocation = false: the OCSP/CRL lookup often cannot finish (macOS, firewalls) and then
+        // MailKit refuses a perfectly valid certificate ("incomplete certificate revocation check").
+        // The certificate chain and the host name are still verified; only the "was it revoked" query is skipped.
+        using var client = new SmtpClient { Timeout = 20_000, CheckCertificateRevocation = false };
         await client.ConnectAsync(smtp.Host, smtp.Port, ToSocketOptions(smtp.Security), ct);
         if (smtp is { UserName: { Length: > 0 } userName, Password: { } password })
             await client.AuthenticateAsync(userName, password, ct);
